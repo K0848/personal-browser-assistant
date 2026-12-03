@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+.personal-charming/
+bridge.json
+bridge.lock
+bridge.log
+audit.jsonl
+allowlist.json
+learnings/
+
+*.pem
+*.crx
+private/
