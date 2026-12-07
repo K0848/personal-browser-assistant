@@ -738,13 +738,11 @@ async function noteMarked(tabId, on) {
 // 1. **绝不碰用户自己的组。** tab 已经在组里而那个组不是我们建的，就当没看见。
 // 2. **只动确认还是我们的组。** groupId 记在 storage.local（跨扩展重载不丢），
 //    代价是浏览器重启后这个 id 可能被发给别的组。所以动手前先验指纹：
-//    组标题必须还是我们写上去的那个 emoji。用户改过组名？那它已经是
-//    用户的组了，按铁律 1 处理。指纹会放过「用户恰好建了个同 emoji 的组」，
-//    但那种碰撞的后果只是多染一个组，比拆错用户的组轻得多。
+//    组标题必须与扩展设置的名称一致。用户改过组名的分组按用户分组处理。
 const groupKey = (sid) => `agentGroup:${sid}`;
 
 // 只有当前扩展写入的组名才可作为组归属的证据。
-const GROUP_TITLE = 'Personal Browser Assistant';
+const GROUP_TITLE = 'PBS';
 
 async function syncGroup(tabId, owners) {
   try {
