@@ -74,14 +74,21 @@ export class CodexAssistance {
     }
     if(!inspect || result.assistance || !['login','register','password','reply'].includes(state.kind) ||
         !state.requestId || this.seen.has(state.requestId) || signal?.aborted)return;
+    // 先交还可切换的面板引用，避免助手在切换登录方式之前就等待用户。读取快照本身不点击。
+    if(state.kind==='login' && (result.login?.state==='account_visible' || result.login?.action==='switch_method'))return;
     const timeout=assistBudgetMs-(Date.now()-started);
     if(timeout<1000)return;
     this.seen.set(state.requestId,Date.now());
     // 保留已执行动作的原回执，绝不因求助超时重试点击。
     try{
-      const reply=await dispatchTool('ask',{tabId,focus:false,autoId:state.requestId,timeout},
+      const reply=await dispatchTool('ask',{tabId,focus:false,autoId:state.requestId,timeout,beforeSnapshot:method!=='snapshot'},
         (name,{tabId,...args})=>this.client.call(name,args,{tabId}),signal);
       result.assistance=reply;
+      if(reply.state==='page_changed'){
+        delete result.login;
+        if(reply.login)result.login=reply.login;
+        if(reply.login?.action==='inspect_methods')this.seen.delete(state.requestId);
+      }
       if(reply.state==='paused'){
         result.status='paused';
         result.resumeRequired=true;

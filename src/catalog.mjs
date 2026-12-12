@@ -8,7 +8,7 @@ function tool(name,description,properties,required=[]) {
 const page=(name,desc,props={},required=[])=>tool(name,desc,{tabId,...props},required);
 export const definitions=[
   page('tabs','列出可用页面，后台打开、选择或关闭目标页。',{action:{enum:['list','new','select','close']},expectedUrl:s,focus:b,label:s,requireUnowned:b,url:s},['action']),
-  page('snapshot','观察当前文档并取得控件引用。遇到 status=paused 时告知用户进度、原因和继续方式并结束本轮。用户说继续后先对原 tabId 重新取快照，核对实际登录结果，勿重放旧操作。'),
+  page('snapshot','观察当前文档并取得控件引用。status=paused 时说明进度、原因和继续方式并结束本轮。用户说继续后先核对原 tabId 的新快照，勿重放。login.state=account_visible 时核对目标页面，避免重复登录。遵循用户指定方式，否则可按 login.action=switch_method 的 ref 切换一次登录面板并重新观察。账号确认、扫码和授权留给用户。'),
   page('fill','填写字段并读回页面的实际值。',{snapshotId:s,fields:{type:'array',minItems:1,maxItems:32,items:obj},submit:b,submitRef:s},['fields']),
   page('type','在目标控件输入文本。',{...locator,text:s,clear:b,real:b,submit:b,expect:obj},['text']),
   page('click','点击指定控件并读取回执。',{...locator,real:b,x:{type:'number'},y:{type:'number'},dragTo:obj,expect:obj}),

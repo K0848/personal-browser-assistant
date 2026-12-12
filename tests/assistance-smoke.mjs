@@ -144,6 +144,14 @@ try {
   assert.equal(await sample.locator(checkbox).isChecked(),true);
   assert.equal((await check('#ordinary')).fields[0].checked,true);
   assert.equal(await sample.evaluate(()=>window.loginClicks),0);
+  await sample.evaluate(()=>{
+    document.body.innerHTML='<header><span class="tl_nfes_home_header_login_title_name_demo tl_vip_demo">测试会员</span></header>';
+  });
+  const member=(await action('snapshot')).login;
+  assert.equal(member?.state,'account_visible');
+  assert.ok(!JSON.stringify(member).includes('测试会员'));
+  await sample.locator('header').evaluate(el=>el.hidden=true);
+  assert.equal((await action('snapshot')).login,undefined);
   await sample.close();
   await until(async()=>await popup.locator('.operation').count()===1,'测试页面未清理');
   await client.call('tabs',{action:'select',tabId:grant.tabId,expectedUrl:url},{tabId:grant.tabId});
@@ -219,7 +227,6 @@ try {
   await clickAX(page,'textbox',label);
   await page.keyboard.press('Tab');
   assert.ok(!(await replyField()).value?.value);
-  await ax.detach();
   await page.locator('#city').fill('深圳');
   await clickAX(page,'button','完成');
   assert.equal((await second).state,'completed');
@@ -304,6 +311,90 @@ try {
   assert.equal(await page.locator('#city').inputValue(),'深圳');
   assert.equal(await page.evaluate(()=>window.loginClicks),0);
   console.log('PASS 自行处理与复核、超时暂停、拦截旧指令、保留表单、两次快照不重等');
+
+  // 可切换的登录面板不能先让宿主空等 40 秒。普通登录按钮和账号确认不应被自动点击。
+  await loginAgain();
+  await page.locator('[role=dialog]').evaluate(el=>{
+    el.insertAdjacentHTML('beforeend','<button type="button" role="tab" aria-controls="fast" aria-selected="false">快捷登录</button>'+
+      '<div role="tabpanel" id="fast" hidden>请在此确认账号</div><button>扫码登录</button>');
+    el.querySelector('[role=tab]').onclick=e=>{
+      e.target.setAttribute('aria-selected','true');
+      document.querySelector('#fast').hidden=false;
+    };
+  });
+  const opened={};
+  await assist.after({method:'click',params:{},tabId:grant.tabId,result:opened,started:Date.now()-38400});
+  assert.equal(opened.login?.action,'inspect_methods');
+  const choice=await Promise.race([observe(),page.waitForTimeout(3000).then(()=>null)]);
+  assert.equal(choice?.login?.action,'switch_method');
+  assert.equal(choice.login.method,'quick');
+  assert.equal(await page.locator('#fast').isVisible(),false);
+  await client.call('click',{ref:choice.login.ref,snapshotId:choice.snapshotId},{tabId:grant.tabId});
+  assert.equal(await page.locator('#fast').isVisible(),true);
+  const ready=(await invoke('snapshot')).result.structuredContent.login;
+  assert.equal(ready.action,'confirm_on_site');
+  assert.equal(ready.ref,undefined);
+  const quickWait=observe();
+  await until(async()=>await axHas(page,'button','完成'),'快捷入口未保留本人确认');
+  await clickAX(page,'textbox',label);
+  await page.keyboard.press('Tab');
+  assert.equal((await replyField()).value.value,'优先使用快捷登录，由我确认账号');
+  await page.locator('[role=tab]').evaluate(el=>el.disabled=true);
+  await page.waitForTimeout(400);
+  assert.equal((await replyField()).value.value,'优先使用快捷登录，由我确认账号','切换建议不应覆盖用户草稿');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Tab');
+  assert.equal((await replyField()).value.value,guidance);
+  await page.evaluate(()=>{
+    document.querySelector('[role=dialog]').remove();
+    document.body.insertAdjacentHTML('afterbegin','<nav><button>退出登录</button></nav>');
+  });
+  const updated=await quickWait;
+  assert.equal(updated.assistance.state,'page_changed');
+  assert.equal(updated.login.state,'account_visible');
+  assert.equal(updated.assistance.needsVerification,true);
+  assert.equal((await observe()).login.state,'account_visible');
+  assert.equal(await page.evaluate(()=>window.loginClicks),0);
+  await page.locator('nav').evaluate(el=>el.remove());
+  assert.equal((await observe()).login,undefined);
+  await page.locator('#mount').evaluate(el=>{
+    el.innerHTML='<form><h2>登录</h2><button hidden>快捷登录</button><button disabled>一键登录</button>'+
+      '<button>同意协议并快捷登录</button><button>扫码登录</button><button id="fastForm">一键登录</button></form>';
+  });
+  const fastForm=(await invoke('snapshot')).result.structuredContent.login;
+  assert.equal(fastForm?.method,'quick');
+  assert.equal(fastForm.action,'confirm_on_site');
+  assert.equal(fastForm.ref,undefined);
+  await page.locator('#mount').evaluate(el=>el.replaceChildren());
+  console.log('PASS 快捷面板免等待、本人确认、草稿保留、登录结果复核');
+
+  // 只用拦截的静态文档验证微信独立窗口，不连接微信、不使用账号。
+  const wxUrl='https://open.weixin.qq.com/connect/qrconnect';
+  const wx=await context.newPage();
+  await wx.route('**/*',route=>route.request().url()===wxUrl ? route.fulfill({
+    contentType:'text/html; charset=utf-8',body:'<main><h1>使用微信快捷登录</h1><p>测试昵称</p>'+
+      '<button id="confirm" onclick="this.remove()">微信快捷登录</button><button>使用其他头像、昵称或账号</button></main>'
+  }):route.abort());
+  await wx.goto(wxUrl);
+  const wxId=(await client.call('tabs',{action:'list'})).tabs.find(t=>t.url===wxUrl).tabId;
+  await until(()=>control.evaluate(async id=>(await chrome.tabs.get(id)).status==='complete',wxId),'微信测试页尚未就绪');
+  const wxGrant=await client.call('tabs',{action:'select',tabId:wxId,expectedUrl:wxUrl},{tabId:wxId});
+  assert.equal(wxGrant.ownershipVerified,true);
+  const wxLogin=async()=> (await client.call('snapshot',{},{tabId:wxId})).login;
+  await until(async()=>await axHas(wx,'textbox',label),'微信独立登录页未显示协助');
+  const fast=await wxLogin();
+  assert.equal(fast.method,'quick');
+  assert.equal(fast.action,'confirm_on_site');
+  assert.ok(!JSON.stringify(fast).includes('测试昵称'));
+  assert.equal(await wx.locator('#confirm').count(),1);
+  await wx.locator('main').evaluate(el=>el.innerHTML='<h1>使用微信扫一扫登录</h1><button>快捷登录</button>');
+  assert.equal((await wxLogin()).action,'scan_on_site');
+  await wx.locator('main').evaluate(el=>el.innerHTML='<h1>使用微信快捷登录</h1><button>快捷登录</button><button>快捷登录</button>');
+  assert.equal((await wxLogin()).action,'choose_on_site');
+  await wx.close();
+  await ax.detach();
+  console.log('PASS 微信独立窗口、扫码与多账号');
   assist.close();
   await page.waitForTimeout(400);
   await page.locator('#show').click();

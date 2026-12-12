@@ -228,7 +228,10 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     const captured = {id: nextSnapshotId, binding, refs};
     if (frame) frame.snapshot = captured;
     else root.__localBrowserSnapshot = captured;
-    return {result: {title: document.title, url: location.href, snapshotId: nextSnapshotId, fields, elements}};
+    const monitor=root.__pbsAssistance;
+    const login=!frame && !requiredFrameOrigin && monitor?.binding===binding && monitor.login?.(refs);
+    return {result: {title: document.title, url: location.href, snapshotId: nextSnapshotId, fields, elements,
+      ...(login ? {login} : {})}};
   }
   const snapshot = frame ? frame.snapshot : root.__localBrowserSnapshot;
   if ((params.ref && !params.snapshotId) ||

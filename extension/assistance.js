@@ -23,15 +23,27 @@ export function assistanceOnPage(binding, url, question, budget) {
     } catch { return null; }
   };
 
+  const wechatPage=location.hostname==='open.weixin.qq.com' && location.pathname==='/connect/qrconnect';
+  const ctrip=/(^|\.)ctrip\.com$/i.test(location.hostname);
+  const control='a,button,[role=button],[role=tab],input[type=button],input[type=submit]';
+  const usable=el=>visible(el) && !el.closest(':disabled,[aria-disabled=true]') &&
+    getComputedStyle(el).pointerEvents!=='none' && Array.from(el.getClientRects()).some(r=>r.width>0 && r.height>0);
   function detect() {
     // 限于可见登录表单或明确的验证弹层，避免因导航栏中的“登录 / 注册”链接打扰用户。
     const modal = '[role=dialog],[aria-modal=true],dialog[open],[class*="login" i][class*="modal" i],[class*="login-dialog" i],[class*="register-dialog" i]';
     const auth=/登录|登陆|登入|注册|创建账号|验证身份|sign\s*(in|up)|log\s*in|register|create account/i;
     const dialog=Array.from(document.querySelectorAll(modal)).find(el=>visible(el) &&
       (Array.from(el.querySelectorAll('input[type=password]')).some(visible) ||
-        /扫码登录|登录密码|验证码登录|手机登录|注册账号|创建账号|sign in|log in|create account/i.test(el.innerText)));
+        /扫码登录|登录密码|验证码登录|手机登录|注册账号|创建账号|sign in|log in|create account/i.test(el.innerText) ||
+        hasQuickEntry(el)));
     const pwd=Array.from((dialog||document).querySelectorAll('input[type=password]')).find(visible);
-    const scope=dialog || pwd?.form || pwd?.parentElement;
+    // 微信授权页可以只有账号确认按钮或二维码，没有密码框。仅识别当前受控的登录页。
+    if(!dialog && !pwd && wechatPage && document.body &&
+       /微信快捷登录|微信扫一扫登录|微信扫码登录/.test(document.body.innerText))
+      return {kind:'login',scope:document.body};
+    // 无密码的独立登录表单须有登录标题和可用入口，避免普通页面的一键登录广告触发等待。
+    const scope=dialog || pwd?.form || pwd?.parentElement || Array.from(document.forms).find(form=>
+      auth.test(form.querySelector('h1,h2,h3,[role=heading],legend')?.innerText || '') && visible(form) && hasQuickEntry(form));
     if(!scope)return null;
     const heading=scope.querySelector('h1,h2,h3,[role=heading],legend')?.innerText || '';
     // 普通资料页可能带有可选密码框，不能据此判定整个任务被登录拦住。
@@ -62,15 +74,68 @@ export function assistanceOnPage(binding, url, question, budget) {
     if (globalThis[key]===monitor) delete globalThis[key];
   }
 
-  function suggestedLogin(scope) {
-    if (!scope) return '';
-    // 只建议原网站确实展示的登录方式，不因标题含“登录”就假定它支持微信。
-    const entries=Array.from(scope.querySelectorAll('a,button,[role=button],[title],[aria-label]')).filter(visible);
-    const names=entries.map(el=>[el.innerText,el.title,el.getAttribute('aria-label'),el.className].join(' '));
-    if(names.some(name=>/微信|wechat|weixin/i.test(name)))return '可以通过微信登录';
-    if(names.some(name=>/扫码登录|二维码登录/.test(name)))return '请切换到扫码登录';
-    if(names.some(name=>/短信登录|验证码登录/.test(name)))return '请切换到验证码登录';
-    return '';
+  function accountVisible() {
+    // 只返回信号，不读取凭据，也不把账户名带进协助回执。
+    if(ctrip && Array.from(document.querySelectorAll('[class*="header_login_title_name_"][class*="tl_vip_"]'))
+      .some(el=>visible(el) && el.innerText.trim() && !/登录|注册/.test(el.innerText)))return true;
+    return Array.from(document.querySelectorAll(':is(header,nav,[role=banner],[role=navigation]) :is(a,button,[role=button])'))
+      .some(el=>/^(退出登录|退出登录状态|安全退出|登出|sign out|log out|logout)$/i.test((el.innerText || el.getAttribute('aria-label') || '').trim()) && usable(el));
+  }
+  function methodFor(el) {
+    const names=[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title'),el.tagName==='INPUT'?el.value:'']
+      .filter(Boolean).map(t=>t.trim().replace(/\s+/g,''));
+    if(names.some(t=>/授权|同意|注册|绑定|支付|扣款|其他|切换账号|换个账号|sign.?up|authorize/i.test(t)))return;
+    if(names.some(t=>/^(?:使用)?(?:当前账号|本机号码|微信|QQ|支付宝)?(?:快捷|快速|一键)登录$|^quicklogin$/i.test(t)))return 'quick';
+    if(names.some(t=>/^(?:使用)?微信(?:登录)?$|^wechat(?:login)?$/i.test(t)) ||
+      (!names.length && el.matches('.icon-new-wechat')))return 'wechat';
+    if(names.some(t=>/^(?:微信|手机)?(?:二维码|扫码)登录$|^qrcodelogin$/i.test(t)))return 'qr';
+    if(names.some(t=>/^(?:短信|验证码|短信验证码)登录$/.test(t)))return 'sms';
+  }
+  function hasQuickEntry(scope) {
+    return Array.from(scope.querySelectorAll(control)).some(el=>methodFor(el)==='quick' && usable(el));
+  }
+  const suggestions={quick:'优先使用快捷登录，由我确认账号',wechat:'可以通过微信登录',
+    qr:'请切换到扫码登录',sms:'请切换到验证码登录'};
+  function loginRoute(scope) {
+    if(wechatPage && /使用微信扫一扫登录|使用微信扫码登录/.test(scope.innerText))
+      return {method:'qr',action:'scan_on_site',next:'请用微信扫码并在手机上确认。'};
+    const options=new Map();
+    for(const el of scope.querySelectorAll(control)){
+      const method=methodFor(el);
+      if(!method || !usable(el))continue;
+      // 同一种方式出现多个账户时不代选。
+      options.set(method,options.has(method)?null:el);
+    }
+    for(const method of ['quick','wechat','qr','sms']){
+      if(!options.has(method))continue;
+      const target=options.get(method);
+      if(!target)return {action:'choose_on_site',next:'有多个登录入口，请在网页选择要用的账号或方式。'};
+      if(method==='quick')return {method,target,action:'confirm_on_site',
+        next:'可用快捷登录。请在网页核对账号并亲自确认。'};
+      return {method,target,action:'choose_on_site',next:'可在网页选择登录方式，也可以告诉助手换一种方式。'};
+    }
+    return {action:'choose_on_site',next:'请在原网页处理登录。'};
+  }
+  function canSwitch(scope,target) {
+    if(!target?.matches('[role=tab][aria-selected=false][aria-controls]') || target.closest('a,form') ||
+       target.matches('[type=submit],[formaction]') || target.form)return false;
+    const panel=document.getElementById(target.getAttribute('aria-controls'));
+    return panel?.matches('[role=tabpanel]') && scope.contains(panel) && !visible(panel);
+  }
+  function login(refs) {
+    if(!current())return;
+    const found=detect();
+    if(!found)return accountVisible()?{state:'account_visible',next:'已看到登录后的账户标志。请核对目标页面，无需重复登录。'}:undefined;
+    if(found.kind!=='login')return;
+    const {target,...route}=loginRoute(found.scope);
+    // 只向助手推荐快照中已通过控件检查、明确关联本页面板的切换标签。登录按钮本身留给用户。
+    if(refs && canSwitch(found.scope,target)){
+      const ref=Array.from(refs).find(([,node])=>node===target)?.[0];
+      if(ref)
+        return {state:'required',method:route.method,action:'switch_method',ref,
+          next:'优先按用户指定的方式操作。未指定时可切换到此登录面板一次，然后重新取快照。账号确认、授权和扫码交由本人完成。'};
+    }
+    return {state:'required',...route};
   }
 
   // 使用同一个绝对期限裁决点击、轮询、关闭三个入口，后台标签计时器被节流也不能晚交。
@@ -93,7 +158,7 @@ export function assistanceOnPage(binding, url, question, budget) {
     clear();
     return info;
   }
-  function draw({kind,title,prompt,scope,request,suggestion}) {
+  function draw({kind,title,prompt,scope,request,suggestion,adaptLogin}) {
     const draft=active?.draft?.()||'';
     clear();
     const host=document.createElement('aside');
@@ -163,26 +228,32 @@ export function assistanceOnPage(binding, url, question, budget) {
     heading.setAttribute('aria-live','polite');
     const description=add(box,'p',prompt);
     const holder=add(box,'label','回复助手（选填）');
-    const composer=add(holder,'div','',suggestion?'composer suggested':'composer');
+    const composer=add(holder,'div','','composer');
     const input=add(composer,'textarea');
     input.setAttribute('aria-label','回复助手（选填）');
     input.rows=2;
     input.maxLength=400;
     input.autocomplete='off';
     input.spellcheck=false;
-    input.placeholder=suggestion || '告诉助手下一步怎么做…';
     input.value=draft;
-    if (suggestion) {
-      add(composer,'kbd','Tab').setAttribute('aria-hidden','true');
-      input.setAttribute('aria-description','按 Tab 采纳建议，修改后点击发送回复。');
-      input.addEventListener('keydown',event=>{
-        if(!event.isTrusted || event.key!=='Tab' || event.shiftKey || event.altKey || event.ctrlKey ||
-           event.metaKey || event.isComposing || event.repeat || input.value || input.readOnly || !current())return;
-        event.preventDefault();
-        input.setRangeText(suggestion,0,0,'end');
-        refresh();
-      });
+    function setSuggestion(value) {
+      suggestion=value;
+      input.placeholder=value || '告诉助手下一步怎么做…';
+      composer.classList.toggle('suggested',!!value);
+      composer.querySelector('kbd')?.remove();
+      if(value){
+        add(composer,'kbd','Tab').setAttribute('aria-hidden','true');
+        input.setAttribute('aria-description','按 Tab 采纳建议，修改后点击发送回复。');
+      }else input.removeAttribute('aria-description');
     }
+    setSuggestion(suggestion);
+    input.addEventListener('keydown',event=>{
+      if(!suggestion || !event.isTrusted || event.key!=='Tab' || event.shiftKey || event.altKey || event.ctrlKey ||
+         event.metaKey || event.isComposing || event.repeat || input.value || input.readOnly || !current())return;
+      event.preventDefault();
+      input.setRangeText(suggestion,0,0,'end');
+      refresh();
+    });
     for(const name of ['keydown','keyup','input','change','paste'])input.addEventListener(name,e=>e.stopPropagation());
     const feedback=add(box,'p');
     feedback.setAttribute('role','status');
@@ -190,6 +261,23 @@ export function assistanceOnPage(binding, url, question, budget) {
     const card={host,scope,kind,title,id:request?.id||crypto.randomUUID(),draft:()=>input.value,
       reason:request?.kind||kind,deadline:request?.deadline??Date.now()+budget};
     active=card;
+    if(adaptLogin){
+      let highlighted;
+      card.refreshLogin=()=>{
+        if(card.handling || !scope.isConnected)return;
+        const route=loginRoute(scope);
+        const value=route.action==='scan_on_site'?'':suggestions[route.method];
+        if(value!==suggestion)setSuggestion(value);
+        description.textContent=(route.method==='quick' || route.action==='scan_on_site' || !route.method ?
+          route.next+'\n密码和验证码请只在原网页输入。':prompt);
+        if(route.method==='quick' && highlighted!==route.target){
+          highlighted=route.target;
+          if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+            highlighted.animate([{outline:'3px solid #178564'},{outline:'2px solid transparent'}],{duration:2200});
+        }
+      };
+      card.refreshLogin();
+    }
     card.pause=()=>{
       const reason={login:'登录',register:'注册',password:'输入密码'}[card.reason]||'协助';
       brand.textContent='PBS · 任务已暂停';
@@ -305,6 +393,17 @@ export function assistanceOnPage(binding, url, question, budget) {
       p={...p,title:active.title,prompt:'助手正在等你。可自行处理，也可以回复操作建议。密码和验证码请只在原网页输入。'};
     }
     const found=detect();
+    if(p.autoId && !queued && (!found || found.scope!==active.scope || found.kind!==active.kind)){
+      // 从收到求助到接入等待之间，页面可能已完成登录。只更新观察结果，不再次询问或重放。
+      clear();
+      return {state:'page_changed',needsVerification:true,login:login()};
+    }
+    if(p.autoId && !queued && p.beforeSnapshot && found?.kind==='login'){
+      // 点击或跳转刚打开了登录框，此时还没有可供助手切换面板的新快照。
+      const route=loginRoute(found.scope);
+      if(canSwitch(found.scope,route.target))return {state:'page_changed',needsVerification:true,
+        login:{state:'required',method:route.method,action:'inspect_methods',next:'请先获取原标签的快照，核对登录面板入口。'}};
+    }
     manual={id:crypto.randomUUID(),state:'pending',until:p.until,kind:found?.kind||'ask',
       deadline:Math.min(p.deadline??Infinity,Date.now()+budget),auto:!queued && !p.until ? found : null};
     if(queued){
@@ -312,9 +411,11 @@ export function assistanceOnPage(binding, url, question, budget) {
       return {id:manual.id,state:'pending'};
     }
     const title=p.title?.replace(/^PBS\s*[·•|\-]\s*/i,'').trim()||'请帮我确认一下';
+    const adaptLogin=found?.kind==='login' && !!p.autoId;
     const suggestion=p.suggestion?.trim().slice(0,120) ||
-      (/登录|sign in|log in/i.test(title+' '+p.prompt) ? suggestedLogin(detect()?.scope) : '');
-    draw({kind:'ask',title,prompt:p.prompt,scope:found?.scope,request:manual,suggestion});
+      (!adaptLogin && found?.kind==='login' && /登录|sign in|log in/i.test(title+' '+p.prompt) ?
+        suggestions[loginRoute(found.scope).method] : '');
+    draw({kind:'ask',title,prompt:p.prompt,scope:found?.scope,request:manual,suggestion,adaptLogin});
     for (const item of p.targets||[]) {
       const node=getTarget(item);
       if(node?.isConnected)node.animate([{outline:'3px solid #178564'},{outline:'2px solid transparent'}],{duration:2200});
@@ -344,7 +445,10 @@ export function assistanceOnPage(binding, url, question, budget) {
     }
     const result={id:manual.id,state:manual.state};
     if (manual.reply)result.reply=manual.reply;
-    if (manual.state==='page_changed')result.needsVerification=true;
+    if (manual.state==='page_changed'){
+      result.needsVerification=true;
+      if(manual.kind==='login')result.login=login();
+    }
     if(p.action==='close'){
       if(manual.state==='pending'){suppressed=detect()?.scope;clear();}
       manual=null;
@@ -379,29 +483,34 @@ export function assistanceOnPage(binding, url, question, budget) {
   function inspect() {
     timer=null;
     if(!current()){dispose();return;}
-    if(paused || queued || manual?.state==='pending')return;
+    if(paused || queued)return;
+    if(manual?.state==='pending'){active?.refreshLogin?.();return;}
     const found=detect();
     if(!found) {
       suppressed=null;
       if(active && active.kind!=='ask')clear();
       return;
     }
-    if(found.scope===suppressed || (active?.host.isConnected && active.scope===found.scope && active.kind===found.kind))return;
+    if(found.scope===suppressed)return;
+    if(active?.host.isConnected && active.scope===found.scope && active.kind===found.kind){
+      active.refreshLogin?.();
+      return;
+    }
     suppressed=null;
-    const name=/(^|\.)ctrip\.com$/i.test(location.hostname)?'携程':'此网站';
+    const name=ctrip?'携程':wechatPage?'微信':'此网站';
     const title={login:name+'需要你登录',register:name+'需要你注册',password:'请在网页输入密码'}[found.kind];
     const prompt='可自行处理，或告诉助手换一种方式。\n密码和验证码请只在原网页输入。';
-    draw({...found,title,prompt,suggestion:found.kind==='login'?suggestedLogin(found.scope):''});
+    draw({...found,title,prompt,adaptLogin:found.kind==='login'});
   }
   const observer=new MutationObserver(()=>{
     // 合并动态网页的成批变化；不用轮询页面，也不监听输入值。
     if(!timer)timer=setTimeout(inspect,250);
   });
-  const monitor={binding,url,ask,answer,takeReply,delivery,review,dispose};
+  const monitor={binding,url,ask,answer,takeReply,delivery,review,login,dispose};
   globalThis[key]=monitor;
   window.addEventListener('pagehide',dispose,{once:true});
   observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,
-    attributeFilter:['hidden','style','class','aria-hidden','type','open']});
+    attributeFilter:['hidden','style','class','aria-hidden','type','open','disabled','aria-disabled','aria-selected']});
   if(question)return ask(question);
   inspect();
 }
