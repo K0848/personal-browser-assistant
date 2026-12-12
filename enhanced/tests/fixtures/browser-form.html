@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>本地验收表单</title>
+<style>
+  label { display: block; margin: 8px }
+  #department { width: 220px; padding: 7px; border: 1px solid #888; cursor: pointer }
+  li { padding: 5px }
+</style>
+<h1>本地验收表单</h1>
+<form method="post" action="/submitted">
+  <label>昵称 <input id="nickname"></label>
+  <label>备注 <textarea id="note"></textarea></label>
+  <label>密码 <input type="password" id="password"></label>
+  <label>已有值 <input id="existing" value="已有合成值"></label>
+  <label>意向地区 <select id="region"><option value="">请选择</option><option value="B">测试乙区</option></select></label>
+  <div id="department" class="ui-dropdown" role="combobox" aria-label="部门" aria-expanded="false" tabindex="0">
+    <span class="ui-dropdown-label">请选择</span>
+    <ul class="ui-dropdown-panel" hidden><li class="ui-dropdown-item" role="option">甲部</li><li class="ui-dropdown-item" role="option">乙部</li></ul>
+  </div>
+  <button id="show" type="button">展开说明</button><p id="explanation" hidden>本地示例说明</p>
+  <input id="attachment" type="file" aria-label="合成附件">
+  <button id="submit" type="submit">最终提交</button>
+</form>
+<p style="margin-top:140vh" id="bottom">页尾</p>
+<script>
+  const form = document.querySelector('form');
+  window.submitEvents = { clicks: 0, submits: 0 };
+  document.querySelector('#submit').onclick = () => window.submitEvents.clicks++;
+  form.onsubmit = () => window.submitEvents.submits++;
+  document.querySelector('#show').onclick = () => document.querySelector('#explanation').hidden = false;
+  const department = document.querySelector('#department');
+  const panel = department.querySelector('ul');
+  window.departmentEvents = [];
+  department.onclick = event => {
+    window.departmentEvents.push({ trusted: event.isTrusted, option: event.target.closest('li')?.textContent });
+    if (!event.isTrusted) return;
+    const option = event.target.closest('li');
+    if (option) department.querySelector('.ui-dropdown-label').textContent = option.textContent;
+    panel.hidden = !panel.hidden;
+    department.setAttribute('aria-expanded', String(!panel.hidden));
+  };
+</script>
+</html>

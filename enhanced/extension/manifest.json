@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "本机浏览器助手 · 增强版",
+  "version": "0.4.5",
+  "description": "将你选择的网页连接至本机服务，查看和填写普通文本字段。",
+  "minimum_chrome_version": "135",
+  "permissions": ["activeTab", "scripting", "storage", "alarms", "debugger", "downloads", "webNavigation", "nativeMessaging", "userScripts"],
+  "optional_permissions": ["tabGroups"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src http: https:"
+  },
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_title": "本机浏览器助手", "default_popup": "popup.html" },
+  "options_page": "options.html",
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+Y" } }
+  }
+}

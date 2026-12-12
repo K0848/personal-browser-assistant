@@ -1,0 +1,55 @@
+import {jobfillRoot} from './jobfill.mjs';
+const s={type:'string'}, b={type:'boolean'}, i={type:'integer'}, obj={type:'object'}, array={type:'array',items:obj};
+const tabId={type:'integer',minimum:1};
+const locator={ref:s,selector:s,find:obj,snapshotId:s};
+function tool(name,description,properties,required=[]) {
+  return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
+}
+const page=(name,desc,props={},required=[])=>tool(name,desc,{tabId,...props},required);
+export const definitions=[
+  page('tabs','列出可用页面，后台打开、选择或关闭目标页。',{action:{enum:['list','new','select','close']},expectedUrl:s,focus:b,label:s,requireUnowned:b,url:s},['action']),
+  page('snapshot','观察当前文档并取得控件引用。'),
+  page('fill','填写字段并读回页面的实际值。',{snapshotId:s,fields:{type:'array',minItems:1,maxItems:32,items:obj},submit:b,submitRef:s},['fields']),
+  page('type','在目标控件输入文本。',{...locator,text:s,clear:b,real:b,submit:b,expect:obj},['text']),
+  page('click','点击指定控件并读取回执。',{...locator,real:b,x:{type:'number'},y:{type:'number'},dragTo:obj,expect:obj}),
+  page('select','按值选择原生选项。',{...locator,value:{anyOf:[s,{type:'array',items:s}]},values:{type:'array',items:s},expect:obj}),
+  page('read_text','读取页面文本。',{format:s}),
+  page('query','按选择器查找元素并读取其属性。',{selector:s,contains:s,limit:i,extract:obj,html:{anyOf:[b,i]}}),
+  page('key','向控件发送按键。',{...locator,key:{anyOf:[s,{type:'array',items:s}]},repeat:i,real:b},['key']),
+  page('scroll','滚动网页或滚动至控件。',{...locator,to:s,times:i,wait:i}),
+  page('wait','等待文字、选择器或页面空闲。',{for:s,value:s,timeout:i},['for']),
+  page('eval','在明确授权脚本的站点执行页面表达式。',{expr:s},['expr']),
+  page('navigate','打开网页或进行后退、前进、刷新。',{action:s,url:s}),
+  page('fetch','在页面来源下执行 HTTP 请求。',{url:s,init:obj,binary:b,via:s,maxBody:i,pages:obj,savePath:s},['url']),
+  page('network','查看授权文档已观察到的网络资源。',{match:s,reload:b,index:i,body:s,maxBody:i}),
+  page('download','下载已授权站点的文件。',{url:s,savePath:s,timeout:i},['url']),
+  page('status','显示当前会话的操作说明。',{text:s},['text']),
+  page('screenshot','截取授权页视口。默认缩放 JPEG，full 取原尺寸 PNG，fullPage 可截取整页。',{focus:b,full:b,fullPage:b,ref:s,snapshotId:s,savePath:s}),
+  page('upload','向用户选定的文件控件附加本机文件。',{path:s,selector:s,dropSelector:s},['path']),
+  page('ask','展示需要用户处理的任务并等待答复。',{prompt:s,title:s,focus:b,targets:{type:'array',items:s},timeout:i,until:obj},['prompt']),
+  page('act','按顺序执行受控操作，返回各步结果和核验。',{steps:array,verify:array,snapshotId:s,allowSensitive:b},['steps']),
+  tool('learnings','读取或追加所选站点的工作笔记。',{domain:s,save:s}),
+  tool('reload','重新加载本机已配对的扩展。',{}),
+];
+const draft=tool('jobfill_draft','执行用户指定的本地 Jobfill 请求并返回逐字段报告。',{requestFile:s},['requestFile']);
+export const listTools=()=>jobfillRoot() ? [...definitions,draft] : definitions;
+
+export function validateCall(name,args) {
+  const spec=listTools().find(t=>t.name===name);
+  if(!spec) throw new Error('未知或未安装的工具');
+  if(!args || typeof args!=='object' || Array.isArray(args))throw new Error('参数必须为对象');
+  const {properties,required}=spec.inputSchema;
+  for(const key of Object.keys(args)){
+    if(!Object.hasOwn(properties,key))throw new Error('未知参数 '+key);
+    if(!matches(properties[key],args[key])) throw new Error('参数类型或范围无效 '+key);
+  }
+  for(const key of required)if(!Object.hasOwn(args,key))throw new Error('缺少参数 '+key);
+}
+function matches(spec,value) {
+  if(spec.anyOf) return spec.anyOf.some(item=>matches(item,value));
+  if(spec.enum) return spec.enum.includes(value);
+  if(spec.type==='array') return Array.isArray(value) && value.length>=(spec.minItems??0) && value.length<=(spec.maxItems??Infinity) && value.every(v=>matches(spec.items,v));
+  if(spec.type==='integer') return Number.isSafeInteger(value) && value>=(spec.minimum??-Infinity);
+  if(spec.type==='object') return Boolean(value) && typeof value==='object' && !Array.isArray(value);
+  return typeof value===spec.type;
+}

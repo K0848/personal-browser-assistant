@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><title>本机浏览器助手 · 连接控制台</title><link rel="stylesheet" href="style.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <main>
+    <h1>连接控制台</h1>
+    <p><a href="site-access.html" target="_blank" rel="noopener">管理网站设置</a></p>
+    <p>扩展会自动连接本机 PBS。连接后可以关闭控制台。</p>
+    <button type="button" id="reconnect" hidden>重新连接</button>
+    <button type="button" class="secondary" id="disconnect">断开</button>
+    <details id="manual"><summary>手动连接</summary>
+    <form id="pair">
+      <label for="token">扩展令牌</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+      <button id="connect">连接</button>
+    </form>
+    </details>
+    <p id="status" role="status">尚未连接</p>
+    <div class="parallel-setting">
+      <div>
+        <label for="parallel-limit">并发上限</label>
+        <p id="parallel-note">并发越高，越占 CPU 和内存。</p>
+      </div>
+      <select id="parallel-limit" aria-describedby="parallel-note" disabled></select>
+    </div>
+    <p id="parallel-feedback" role="status" hidden></p>
+    <h2>已选用的网页</h2>
+    <label><input id="marks" type="checkbox" checked disabled>控制标记（彩色边框、呼吸灯和右下角会话标记）</label>
+    <p id="marks-feedback" role="alert" hidden></p>
+    <label><input id="groupTabs" type="checkbox" disabled>自动分组（仅将受控标签移入对应的 PBS 组）</label>
+    <p id="group-feedback" role="alert" hidden></p>
+    <p>在下方暂停网页后，可从该网页的 PBS 弹窗恢复。</p>
+    <ul id="grants"></ul>
+  </main>
+</body>
+</html>

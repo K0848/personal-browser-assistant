@@ -12,3 +12,25 @@ learnings/
 *.pem
 *.crx
 private/
+
+# 本机设置、浏览器配对和用户数据
+.local/
+.claude/
+.codex/
+.pbs-independent/
+native-messaging/
+client.json
+extension.key
+extension.owner
+switch-Process.json
+switch-User.json
+config.toml
+*.log
+*.jsonl
+profile.md
+profile.json
+draft-request.json
+enhanced/sites/
+enhanced/data/
+enhanced/jobfill/
+enhanced/dist/

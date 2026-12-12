@@ -1,0 +1,14 @@
+{
+  "name": "pbs-independent",
+  "version": "0.4.5",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "relay": "node src/relay.mjs",
+    "mcp": "node src/mcp.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><title>网站设置</title><link rel="stylesheet" href="style.css">
+  <script type="module" src="site-access.js"></script>
+</head>
+<body>
+  <main>
+    <h1>网站设置</h1>
+    <label><input type="checkbox" id="allSites" disabled>默认允许操作所有普通 HTTP(S) 网站</label>
+    <p>开启后，助手可在 Chrome 允许访问的网站上查看页面、运行页面脚本、使用真实输入和截图。运行脚本还需在 Chrome 的扩展详情中开启“允许用户脚本”。</p>
+    <h2>单个网站</h2>
+    <p>以下设置只影响所填地址的协议、主机和端口。可以单独允许或停用此网站，也可以恢复全局默认设置。</p>
+    <form id="site">
+      <label for="url">网站地址</label><input id="url" type="url" required placeholder="https://example.org">
+      <fieldset id="abilities" disabled>
+        <legend>此网站允许的操作</legend>
+        <label><input type="checkbox" id="scripts">运行本机提供的页面脚本，可读取和修改登录后的页面</label>
+        <label><input type="checkbox" id="debug">使用真实鼠标、键盘输入和后台截图</label>
+        <label><input type="checkbox" id="network">观察网络请求和响应正文</label>
+        <label><input type="checkbox" id="post">通过请求工具向同源接口发送 POST</label>
+        <label><input type="checkbox" id="downloads">通过浏览器下载此网站的文件</label>
+        <label><input type="checkbox" id="frames">允许访问嵌入其他网页的此来源表单</label>
+      </fieldset>
+      <button id="allow" type="submit" disabled>保存并允许此网站</button>
+      <button class="secondary" id="block" type="button" disabled>停用此网站</button>
+      <button class="secondary" id="reset" type="button" disabled>恢复默认设置</button>
+    </form>
+    <p id="feedback" role="status"></p>
+    <h2>已设置的网站</h2>
+    <ul id="sites"></ul>
+  </main>
+</body>
+</html>
