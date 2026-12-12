@@ -30,7 +30,7 @@ config.toml
 profile.md
 profile.json
 draft-request.json
-enhanced/sites/
-enhanced/data/
-enhanced/jobfill/
-enhanced/dist/
+/sites/
+/data/
+/jobfill/
+/dist/

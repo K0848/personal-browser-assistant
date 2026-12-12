@@ -1,55 +1,25 @@
 # Personal Browser Assistant
 
-让 Codex 等 MCP 客户端在本机 Chrome 中操作已打开的网页。点开 PBS 图标，就能看到各个会话正在操作哪些网页，点击标题即可切回原标签，继续查看已填写的内容。
+当前版本 **0.4.5**。
 
-## 推荐安装增强版 0.4.5
+Personal Browser Assistant（PBS）让本机 MCP 客户端在后台选用 Chrome 的普通 HTTP(S) 网页，读取页面、填写表单并回读结果。点击扩展图标可查看受控网页和正在执行的操作，点击列表中的网页即可切回原标签。
 
-- 不同会话可同时操作不同标签页。并发上限默认 4，可在弹窗中调整为 1–16。
-- 受控网页显示会话颜色和编号。可选的自动分组只处理受控标签，保留其他标签的位置。
-- 弹窗显示连接状态，连接失效时可直接重连。支持浏览器真实输入、后台截图和按站点授权的网络观察。
+项目包含独立实现的本机中继、MCP 服务和 Chrome 扩展。普通安装提供 23 个 MCP 工具，检测到 Jobfill 时提供第 24 个工具 `jobfill_draft`。PBS 支持后台截图、浏览器可信输入和网络响应观察。在允许调试的普通网页上，顶层页面的单次点击、文本输入和导航键默认优先使用浏览器真实输入。关闭本站真实输入或显式传入 `real: false` 可使用普通页面操作。工具清单与已验收范围见 [兼容说明](docs/compatibility.md)。
 
-需要 Node.js 22+ 和 Chrome 135+。在仓库根目录执行以下命令即可查看扩展目录并启动本机服务。增强版运行只用 Node.js 内置模块。
+## 开始使用
+
+需要 Node.js 22 或更新版本、Chrome 135 或更新版本。以下命令均在仓库根目录执行。运行只需 Node.js 内置模块，可直接加载扩展源码。
 
 ```powershell
-cd enhanced
 node src/cli.js extension
 node src/cli.js start
 ```
 
-在 `chrome://extensions` 开启开发者模式，选择“加载已解压的扩展程序”，加载刚才输出的 **`enhanced/extension`** 目录。接着按 [增强版安装与 MCP 配置](enhanced/README.md) 连接客户端。已有旧版安装可参考 [切换与回滚](enhanced/docs/switch.md)。
-
-| 版本 | Chrome 扩展目录 | MCP 启动文件 | 默认本机端口 |
-|---|---|---|---|
-| [增强版 0.4.5](enhanced/) | `enhanced/extension` | `enhanced/src/cli.js` | 19441 |
-| 经典版 0.1.0 | `extension` | `src/cli.js` | 18999 |
-
-两个版本各自使用配套的扩展与本机服务。已有经典版用户可继续使用原路径。配对码、浏览记录、个人配置和表单资料请保存在本机仓库外。
-
-## 经典版 0.1.0
-
-以下命令均在仓库根目录运行。
-
-### 安装与连接
-
-需要 Node.js 22 或更新版本，以及支持加载解压扩展的 Chrome 116 或更新版本。在本仓库根目录运行：
-
-```powershell
-npm ci
-node src/cli.js extension
-```
-
-在需要连接的 Chrome 配置中访问 `chrome://extensions`，打开开发者模式，选择「加载已解压的扩展程序」，再选中命令输出的 `extension` 目录。回到终端执行：
-
-```powershell
-npm run doctor
-node src/cli.js call tabs '{"action":"list"}'
-```
-
-`doctor` 会启动或连接本机桥，并确认扩展是否在线和版本是否一致。断线可先在扩展弹窗中点「重连」。更新源码后请在 `chrome://extensions` 重新加载扩展。需要观察桥接日志时，使用 `node src/cli.js bridge --foreground`。
-
-### 接入 MCP
-
-MCP 服务器使用 stdio。以下是 Codex 的 TOML 配置示例，把路径改成此仓库中 `src/cli.js` 的绝对路径；PowerShell 中可运行 `(Resolve-Path src/cli.js).Path` 获取。
+1. 打开 `chrome://extensions` 并开启开发者模式。
+2. 点击“加载已解压的扩展程序”，选择第一条命令输出的 `extension` 目录。核对扩展名“Personal Browser Assistant”和 Chrome 列出的网站访问、调试等权限。需要页面脚本或 Jobfill 时，在扩展详情页开启“允许用户脚本”。
+3. Windows 默认自动连接。其他平台或自动连接受限时，执行 `node src/cli.js pair`，右键 PBS 图标，进入“选项 → 手动连接”，粘贴扩展配对码。配对码只在本机使用，切勿贴到对话、截图或问题报告中。
+4. 运行 `node src/cli.js doctor`，确认 `relay.extensionOnline` 为 `true`。此时扩展已连通本机服务。首次使用前，弹窗可能显示“等待 Codex”。
+5. 新安装可将下列配置加到 MCP 宿主，替换为 `src/cli.js` 的实际绝对路径。PowerShell 可通过 `(Resolve-Path src/cli.js).Path` 获取路径。需要更换安装路径时可参考 [切换与回滚](docs/switch.md)。
 
 ```toml
 [mcp_servers.personal-charming]
@@ -57,32 +27,58 @@ command = "node"
 args = ["C:/projects/personal-browser-assistant/src/cli.js", "mcp", "--client", "codex"]
 ```
 
-其他 MCP 宿主同样可以用 `node` 启动该入口。测试连接时，可从 `tabs` 列出测试窗口，再用 `snapshot` 查看标签里的控件。`act.verify` 支持在操作结束后逐项核对表单状态。
+重新启动 MCP 客户端，打开一个普通测试网页并让客户端列出标签页。首次调用成功后，保持客户端连接，弹窗会显示“已连接”。选用网页后，弹窗才会显示相应的标题和会话编号。
 
-### 可选的 Jobfill 草稿填写
+## 从旧版本升级
 
-浏览器功能可独立运行。需要填写网申草稿时，可把 [Jobfill Skill](https://github.com/K0848/jobfill-skill) 安装到本仓库旁边。在两个仓库的父目录执行：
+扩展和服务都从仓库根目录启动。如果之前从子目录安装，先结束当前任务、停用旧扩展，再加载根目录下的 `extension`，同时把 MCP 启动路径改为根目录下的 `src/cli.js`。已有配置指向这两个路径时可沿用。
+
+从 0.1.0 升级时，请按安装步骤重新连接并确认 Chrome 权限。扩展标识可能变化，请重新核对网站例外和开关设置。
+
+## 连接与本机数据
+
+服务默认监听 `127.0.0.1:19441`。配对凭据、连接信息和站点笔记保存在用户主目录的 `.pbs-independent` 中，可通过 `PBS_HOME` 指定仓库外的其他目录。页面标题、地址、截图与操作回执可能包含个人信息。请只连接信任的 MCP 客户端，在分享诊断信息前检查并隐藏个人路径及网页内容。
+
+更新后，在没有进行中任务时先运行 `node src/cli.js stop`，再运行 `node src/cli.js start`，到 Chrome 扩展管理页重新加载扩展并重启客户端。重载会清除临时认领，继续操作前请重新选页。
+
+## 第一次填写
+
+先调用 `tabs`，参数为 `{"action":"list"}`。从结果中取得目标标签页的编号和完整地址。下面的编号、地址与字段只是示例。
+
+| 工具 | 参数示例 |
+|---|---|
+| `tabs` | `{"action":"select","tabId":12,"expectedUrl":"https://example.org/form"}` |
+| `snapshot` | `{"tabId":12}` |
+| `fill` | `{"tabId":12,"fields":[{"selector":"#display-name","value":"Ada"}]}` |
+
+从快照中选定字段，填写后读取页面上的实际值。弹窗只列出当前受控网页，点击标题可切回原标签。可直接调整三项设置。
+
+| 设置 | 默认值 | 作用 |
+|---|---|---|
+| 控制标记 | 开启 | 在受控页显示彩色边框、呼吸灯和右下角会话标记。 |
+| 自动分组 | 关闭 | 仅将受控标签加入相应的 PBS 组。相邻的同会话标签可合并，隔着普通网页时就地分组，保留其他标签位置。 |
+| 并发上限 | 4 | 范围 1–16。不同会话可并行操作不同标签，并发越高，越占 CPU 和内存。 |
+
+在 Chrome 中右键点击 PBS 图标，选择“选项”可打开连接控制台，暂停已选用的网页，再从目标页的扩展弹窗恢复。需要停用某个网站，或单独开启网络观察、同源 POST、文件下载、跨域嵌入页表单时，打开控制台的“管理网站设置”，输入网站地址并保存。列表中的“恢复默认设置”会删除该网站的例外。需要沿用个人网站经验时，可将 `PBS_LEGACY_NOTES` 指向原有的按域名保存 Markdown 的目录，新笔记写入新版的个人状态目录。
+
+## 网申草稿
+
+此功能可选。另行安装 [Jobfill Skill](https://github.com/K0848/jobfill-skill)，将 MCP 宿主的 `JOBFILL_SKILL_ROOT` 指向包含 `tools/jobfill-batch-cli.js` 的安装目录。在 MCP 中调用 `jobfill_draft` 并传入用户选定的请求文件绝对路径，或运行 `node src/cli.js jobfill --request-file <绝对路径>`。个人资料和请求文件放在仓库外。报告包含 `items`、`summary` 和 `stopReason`。填写草稿、保存和最终投递分别以实际回执为准。
+
+## 验证
+
+`npm test` 运行本地测试。常规运行仅需 Node 内置模块和 Chrome 扩展 API。
+
+真实浏览器验收使用临时配置、随机本机端口和合成表单。在装有 Playwright 及配套 Chrome for Testing 的环境中执行下列 PowerShell 命令。若 Playwright 位于项目外，可用 `PBS_PLAYWRIGHT_MODULE` 指向其入口文件，`PBS_CHROMIUM_PATH` 指向配套的浏览器可执行文件。
 
 ```powershell
-git clone https://github.com/K0848/jobfill-skill.git jobfill
+node tests/browser-smoke.mjs
 ```
 
-已有其他安装位置时，把 `JOBFILL_SKILL_ROOT` 设为 Jobfill 仓库的绝对路径。若通过 MCP 使用，把同一个环境变量加到宿主的 MCP 服务配置里。检测到 Jobfill 时，MCP 提供 `jobfill_draft` 工具，参数 `requestFile` 指向用户授权并选定的本机 JSON 请求文件。也可通过以下命令运行：
+若同时验收 Jobfill 客户端连接，在运行上述浏览器测试前将 `PBS_JOBFILL_ADAPTER` 设为本机 Jobfill 的 `tools/browser-bridge.js` 绝对路径。测试会通过该适配器列出已授权的样例网页。
 
-```powershell
-node src/cli.js jobfill --request-file "C:/private/draft-request.json"
-```
+未安装 Jobfill 时，测试覆盖 23 个基础工具。设置 `JOBFILL_SKILL_ROOT` 后还会验证网申草稿入口。需指定 PBS 传输适配器时设置 `PBS_JOBFILL_LOCAL_TRANSPORT=1`。测试材料为临时生成的合成资料。
 
-字段写入后读回核验。网站保存、附件上传和最终投递由用户处理。请求格式和可执行范围见 [Jobfill Skill](https://github.com/K0848/jobfill-skill)。
+## 来源与许可
 
-### 本机数据与权限
-
-- 桥只监听 `127.0.0.1:18999`。扩展使用它所在 Chrome 配置的登录状态。只在希望授予助手控制权限的 Chrome 配置中加载扩展。
-- 桥接凭据、操作日志和站点经验默认保存在 `~/.personal-charming`。可通过 `PERSONAL_CHARMING_HOME` 指定仓库外的独立目录，同一安装的 CLI 和 MCP 进程使用同一目录。
-- 标签列表、页面快照和部分操作回执可能包含页面地址或个人信息。个人资料与草稿 JSON 保存在版本库外，只把经用户选定的路径提供给工具。
-
-### 验证与来源
-
-运行 `npm test` 验证本地桥、MCP 调用、点击回执和扩展控件核验。测试使用模拟扩展和页面控件。
-
-经典版浏览器实现源于 [huashu-chrome](https://github.com/alchaincyf/huashu-chrome) 1.2.0。原作者署名与 MIT 许可见 [LICENSE.browser-upstream](LICENSE.browser-upstream)。
+项目早期版本基于 [huashu-chrome](https://github.com/alchaincyf/huashu-chrome) 1.2.0。原作者署名与 MIT 许可见 [LICENSE.browser-upstream](LICENSE.browser-upstream)。

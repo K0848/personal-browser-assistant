@@ -2,7 +2,7 @@
 
 ## Windows 同时切换 Codex 和网申
 
-以下命令均在 `enhanced` 目录执行。只需切换 MCP 时，可直接看下文的“核对并切换 Codex”。同时使用 Jobfill 时，先按 [安装说明](../README.md) 加载增强版扩展，再运行下面的联动工具，核对 Codex MCP 启动路径和 Jobfill 环境变量。
+以下命令均在仓库根目录执行。只需切换 MCP 时，可直接看下文的“核对并切换 Codex”。同时使用 Jobfill 时，先按 [安装说明](../README.md) 加载 PBS 扩展，再运行下面的联动工具，核对 Codex MCP 启动路径和 Jobfill 环境变量。
 
 ```powershell
 $jobfill = (Resolve-Path '实际网申项目目录').Path
@@ -20,7 +20,7 @@ $jobfill = (Resolve-Path '实际网申项目目录').Path
 
 准备 Node.js 22 或更高版本和支持扩展的桌面 Chrome。从本项目根目录运行下列命令。启动器、传输模块和扩展都位于这个目录，换电脑时可重新选择安装位置。
 
-## 先确认独立助手能连接 Chrome
+## 先确认 PBS能连接 Chrome
 
 1. 在 Chrome 的扩展管理页开启开发者模式，点击“加载已解压的扩展程序”，直接选中本项目的 `extension` 目录。
 2. Windows 上可直接运行联动工具的 Use 模式，或用 `node src/cli.js start` 提前启动。PBS 会为当前 Windows 用户登记 Chrome 本机通信入口，核对扩展 ID 后自动连接。升级已加载的扩展时，在 Chrome 扩展管理页点一次重新加载，并核对 Chrome 的权限提示。
@@ -66,7 +66,7 @@ node src/cli.js doctor --config $configFile
 node "$env:JOBFILL_SKILL_ROOT\tools\jobfill-batch-cli.js" --request-file 'D:\实际目录\本次请求.json'
 ```
 
-`doctor` 的 `jobfill.rootMatches` 对应 `PERSONAL_CHARMING_ROOT`，`bridgeMatches` 对应 `JOBFILL_BRIDGE_MODULE`。前者用于加载兼容客户端，后者为支持该变量的 Jobfill CLI 指定传输模块。两者均应指向同一份增强版安装。用 `runtimeEntryExists` 核对本机 Jobfill 入口。命令输出的 `stopReason`、逐字段读回和页面授权状态决定本次实际完成范围。
+`doctor` 的 `jobfill.rootMatches` 对应 `PERSONAL_CHARMING_ROOT`，`bridgeMatches` 对应 `JOBFILL_BRIDGE_MODULE`。前者用于加载兼容客户端，后者为支持该变量的 Jobfill CLI 指定传输模块。两者均应指向同一份 PBS 安装。用 `runtimeEntryExists` 核对本机 Jobfill 入口。命令输出的 `stopReason`、逐字段读回和页面授权状态决定本次实际完成范围。
 
 ## 回滚
 
@@ -79,7 +79,7 @@ node src/cli.js switch --config $configFile --from-root $newRoot --to-root $oldR
 node src/cli.js doctor --config $configFile
 ```
 
-重新启动相关客户端，让其从旧入口建立会话。等独立助手的当前操作结束后，运行 `node src/cli.js stop` 停止本状态目录对应的中继。随后可在 Chrome 扩展管理页停用独立扩展。原配置、原扩展、个人资料和浏览器登录状态均无需复制到新项目。
+重新启动相关客户端，让其从旧入口建立会话。等当前操作结束后，运行 `node src/cli.js stop` 停止本状态目录对应的中继。随后可在 Chrome 扩展管理页停用对应扩展。原配置、原扩展、个人资料和浏览器登录状态均无需复制到新项目。
 
 ## 在临时环境验证
 

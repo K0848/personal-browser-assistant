@@ -18,7 +18,7 @@ try {
   const targetUrl='http://127.0.0.1:'+server.address().port+'/';
   isolated=await isolatedExtension({endpoint:new URL(targetUrl).origin});
   const ext=isolated.extensionPath;
-  // 增强版安装时声明浏览器权限，打开哪个站点的下载能力由用户在设置页另行勾选。
+  // 安装时声明浏览器权限，打开哪个站点的下载能力由用户在设置页另行勾选。
   const manifestPath=join(ext,'manifest.json'), manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   assert.ok(manifest.permissions.includes('downloads'));
   context=await chromium.launchPersistentContext('',{headless:true,

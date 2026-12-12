@@ -1,9 +1,9 @@
 {
   "name": "personal-charming",
-  "version": "0.1.0",
+  "version": "0.4.5",
   "private": true,
   "type": "module",
-  "description": "在本机 Chrome 中读取页面、执行操作并核验结果的 MCP 浏览器助手。",
+  "description": "Personal Browser Assistant 通过 MCP 连接本机 Chrome，操作受控网页并核对结果。",
   "bin": {
     "personal-charming": "src/cli.js"
   },
@@ -11,13 +11,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node src/cli.js",
-    "mcp": "node src/cli.js mcp",
+    "start": "node src/cli.js start",
     "doctor": "node src/cli.js doctor",
-    "test": "node --test tests/*.test.js"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.22.0",
-    "ws": "^8.18.3"
+    "relay": "node src/relay.mjs",
+    "mcp": "node src/cli.js mcp",
+    "test": "node --test tests/*.test.mjs"
   }
 }

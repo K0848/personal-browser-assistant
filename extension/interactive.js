@@ -155,7 +155,7 @@ export async function askOnPage(grant,p,inject) {
       const host=document.createElement('aside');host.setAttribute('style','position:fixed;right:16px;bottom:16px;z-index:2147483647');
       const root=host.attachShadow({mode:'closed'});
       const box=document.createElement('div');box.style.cssText='padding:16px;max-width:350px;background:#fff;color:#172232;border:1px solid #637582;font:14px system-ui';
-      const heading=document.createElement('strong');heading.textContent=params.title||'本机浏览器助手';
+      const heading=document.createElement('strong');heading.textContent=params.title||'Personal Browser Assistant';
       const prompt=document.createElement('p');prompt.textContent=params.prompt;
       const state={id:crypto.randomUUID(),state:'pending',host,until:params.until};globalThis[k]=state;
       for(const item of params.targets||[]){

@@ -34,8 +34,7 @@ export async function checkJobfill({ root, runtime, project, target, tabId, targ
     { label: '最终提交', sourceKey: 'user.submit', selector: '#submit', value: '禁止操作', tagName: 'BUTTON',
       sourceText: '合成表单中的负例' },
   ];
-  const enhanced = process.env.PBS_TEST_ENHANCED === '1';
-  if (enhanced) fields.push({ label: '部门', sourceKey: 'user.department', value: '乙部', selector: '#department',
+  fields.push({ label: '部门', sourceKey: 'user.department', value: '乙部', selector: '#department',
     widgetKind: 'primeng-select', sourceText: '合成下拉验收指定乙部' });
   function assertItem(report, key, status, readback) {
     const item = report.items?.find(item => item.sourceKey === key);
@@ -90,7 +89,7 @@ export async function checkJobfill({ root, runtime, project, target, tabId, targ
   assertItem(report, 'user.submit', 'blocked', 'failed');
   assert.equal(await target.locator('#nickname').inputValue(), profile.basic.name);
   assert.equal(await target.locator('#region option:checked').textContent(), '测试乙区');
-  if (enhanced) {
+  {
     assertItem(report, 'user.department', 'attempted', 'matched');
     assert.equal(await target.locator('#department .ui-dropdown-label').textContent(), '乙部');
     const clicks = await target.evaluate(() => window.departmentEvents);

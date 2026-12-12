@@ -13,7 +13,7 @@ export async function observeIdle(job,grant) {
     return {matched,observed:'network',quietMs:500};
   }
   const access=await siteAccess(grant.url);
-  if(!access?.debug||!await chrome.permissions.contains({permissions:['debugger']}))throw Object.assign(new Error('观察网络空闲需要本站增强版调试权限；也可以等待指定文字或控件'),{code:'PERMISSION_DENIED'});
+  if(!access?.debug||!await chrome.permissions.contains({permissions:['debugger']}))throw Object.assign(new Error('观察网络空闲需要本站调试权限，也可以等待指定文字或控件'),{code:'PERMISSION_DENIED'});
   const target={tabId:grant.tabId};
   const release=borrowNetworkDebugger(grant,job.sessionId);
   if(!release)await chrome.debugger.attach(target,'1.3');

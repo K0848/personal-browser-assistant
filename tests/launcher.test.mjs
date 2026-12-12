@@ -84,7 +84,7 @@ test('detached launcher, private pairing output, authenticated doctor and shutdo
     });
     child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }) + '\n');
     await closed;
-    assert.equal(JSON.parse(wire).result.serverInfo.name, 'pbs-independent');
+    assert.equal(JSON.parse(wire).result.serverInfo.name, 'personal-charming');
     const started = JSON.parse(await run('start'));
     assert.equal(started.running, true);
     assert.equal(started.extensionOnline, false);

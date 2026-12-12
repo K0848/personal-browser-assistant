@@ -1,35 +1,19 @@
 {
   "manifest_version": 3,
   "name": "Personal Browser Assistant",
-  "version": "0.1.0",
-  "description": "通过 MCP 连接你的 Chrome，让 AI 助手使用当前浏览器的登录状态，帮你浏览网页、填写表单并核对结果。",
-  "minimum_chrome_version": "116",
-  "background": {
-    "service_worker": "background.js",
-    "type": "module"
+  "version": "0.4.5",
+  "description": "将你选择的网页连接至本机服务，查看和填写普通文本字段。",
+  "minimum_chrome_version": "135",
+  "permissions": ["activeTab", "scripting", "storage", "alarms", "debugger", "downloads", "webNavigation", "nativeMessaging", "userScripts"],
+  "optional_permissions": ["tabGroups"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src http: https:"
   },
-  "action": {
-    "default_popup": "popup.html",
-    "default_title": "Personal Browser Assistant"
-  },
-  "permissions": [
-    "tabs",
-    "tabGroups",
-    "scripting",
-    "storage",
-    "alarms",
-    "offscreen",
-    "downloads",
-    "notifications",
-    "debugger"
-  ],
-  "host_permissions": [
-    "<all_urls>"
-  ],
-  "icons": {
-    "16": "icons/icon16.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
-  },
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApJCMZiv1bFt/h0oIZmn1ZmIujCI14Dt/2j+EKBywOdAiJikhKglwI4nydEO2NHxhpfWnu+b65rbzrcRgm6xKRUbhAcsQpuciOmjO55TRLq6/dtdVfdbqOHi4aF4j79IumR5+XDY4a0zmotbZ0yW6gnnBZuNuRnW9KKWHbIofKOBpmW+sHvEk2BBbt/fGfoxnzq7aQfN+pH6m3ytokxs0K9xyn0CCt3FOOwODg2hH7Rhe85ur893xyvrql+S4FO5PnB61BXIlGMesemd+9mEYLoLlubFYd04hBu7AczHVlFpaqe41hF5+tC1vt5X39cSs54ErOBRAB8PBCjz866msBwIDAQAB"
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_title": "Personal Browser Assistant", "default_popup": "popup.html" },
+  "options_page": "options.html",
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+Y" } }
+  }
 }

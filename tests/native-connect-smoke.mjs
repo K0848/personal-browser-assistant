@@ -148,7 +148,7 @@ try {
   assert.equal(await popup.locator('.page-switch').count(),0);
   await popup.close();
   console.log('PASS Windows Chrome ' + context.browser().version() +
-    ' · 空白配置直接加载增强扩展，Native 自动连接、普通 HTTPS 默认列页、认领、填写与 DOM 读回');
+    ' · 空白配置直接加载扩展，Native 自动连接、普通 HTTPS 默认列页、认领、填写与 DOM 读回');
 } finally {
   try { await context?.close(); }
   finally {

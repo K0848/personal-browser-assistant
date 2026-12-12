@@ -1,148 +1,195 @@
-const dot = document.getElementById('dot');
-const state = document.getElementById('state');
-const btn = document.getElementById('btn');
-const conntip = document.getElementById('conntip');
+import {watchConnection,bindPageSettings} from './connection-view.js';
+import {pageSwitch,sessionNumber} from './page-switch.js';
+import {sessionColor} from './indicator.js';
+import {listControlledTabs} from './site-tabs.js';
+import {parseSiteUrl, siteFlags} from './access-policy.js';
+import {canReceiveEmailCode,mailOrigin} from './email-fill.js';
 
-// 版本号：用户自查「扩展和 CLI 是不是同一版」的唯一入口。npx 会原地刷新扩展文件，
-// Chrome 跑的却还是旧的，这种错位只有版本号能看出来。
-document.getElementById('ver').textContent = 'v' + chrome.runtime.getManifest().version;
+const toggle = document.querySelector('#toggle');
+const status = document.querySelector('#status');
+const reconnect = document.querySelector('#reconnect');
+const connection = document.querySelector('#connection');
+const detail = document.querySelector('#connection-detail');
+let tab;
+let linkGeneration = 0;
+let healthTimer;
+let activity = new Map();
+let pageRows = [];
+let generation = 0;
+bindPageSettings();
 
-// 「上次收到桥的消息是几秒前」「桥版本几」——用户以前只看得到一盏灯，
-// 分不清是扩展断了、桥没起、还是终端根本没在跑。
-function render(connected, r = {}) {
-  dot.classList.toggle('on', connected);
-  state.textContent = connected ? '已连接终端' : '未连接';
-  btn.disabled = connected;
-  btn.textContent = connected ? '一切正常' : '重连';
-  const age = r.lastRx ? Math.round((Date.now() - r.lastRx) / 1000) : null;
-  const bits = [];
-  if (r.bridge) bits.push(`桥 v${r.bridge}${r.bridge !== chrome.runtime.getManifest().version ? '（和扩展版本不一致，去 chrome://extensions 重载一次）' : ''}`);
-  if (age !== null) bits.push(`${age} 秒前收到心跳`);
-  if (!connected && r.offscreenError) bits.push(`后台文档建不起来：${r.offscreenError}`);
-  if (!connected && age === null) bits.push('从没连上过：终端那边跑过 agent 了吗？桥由 agent 第一次调用时拉起');
-  conntip.textContent = bits.join(' · ');
-  conntip.hidden = !bits.length;
-}
-
-chrome.runtime.sendMessage({ __pcPopup: 'status' }, (r) => render(!!r?.connected, r || {}));
-
-btn.onclick = () => {
-  btn.disabled = true;
-  btn.textContent = '连接中…';
-  chrome.runtime.sendMessage({ __pcPopup: 'connect' }, (r) => render(!!r?.connected, r || {}));
-};
-
-// ---------- 高保真模式 ----------
-//
-// 这是个**软开关**，不是权限开关。
-//
-// 原本的设计是让 debugger 走 optional_permissions，做成「默认安装轻量、用时再授权」。
-// Chrome 不允许：`debugger` 在不可选权限清单里，放进 optional_permissions 会被
-// 静默忽略，request() 直接回「Only permissions specified in the manifest may be
-// requested.」——用户点了只会看到一句莫名其妙的报错。
-//
-// 所以权限在 manifest 里、安装时就给了，这里只管「用不用」。默认开：
-// 权限既然已经拿到，再让用户多点一次没有安全收益，只是多一道摩擦。
-// 关掉之后 L2 全部走不通，写操作会退回普通合成事件。
-
-const l2dot = document.getElementById('l2dot');
-const l2state = document.getElementById('l2state');
-const l2btn = document.getElementById('l2btn');
-
-function renderL2(on) {
-  l2dot.classList.toggle('on', on);
-  l2state.textContent = on ? '高保真模式已开启' : '高保真模式（已关闭）';
-  l2btn.textContent = on ? '关闭' : '开启';
-  l2btn.classList.toggle('on', on);
-}
-
-chrome.storage.local.get('l2Disabled', ({ l2Disabled }) => renderL2(!l2Disabled));
-
-// ---------- 控制标记 ----------
-//
-// 这是个安全信号，默认开：agent 在后台操控一个带着用户全部登录态的页面，
-// 而用户看不见——这件事本身就该有痕迹。给开关是因为有人会在录屏、演示，
-// 那时页面上多一圈彩色边框确实碍事。
-
-const markdot = document.getElementById('markdot');
-const markstate = document.getElementById('markstate');
-const markbtn = document.getElementById('markbtn');
-const sess = document.getElementById('sess');
-
-function renderMark(on) {
-  markdot.classList.toggle('on', on);
-  markstate.textContent = on ? '控制标记已开启' : '控制标记（已关闭）';
-  markbtn.textContent = on ? '关闭' : '开启';
-  markbtn.classList.toggle('on', on);
-}
-
-// 「现在有谁在控哪一页」。这一栏比开关本身有用：它是用户唯一能一眼看全
-// 所有会话的地方——页面上的标记只说得清用户正在看的那一页。
-function renderSessions(rows) {
-  sess.textContent = '';
-  for (const r of rows) {
-    const line = document.createElement('div');
-    line.className = 's';
-    const sw = document.createElement('span');
-    sw.className = 'swatch';
-    sw.style.background = r.color;
-    const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = r.label;
-    const page = document.createElement('span');
-    page.className = 'page';
-    // 全部 textContent：label 来自 agent 自己声明的 client 名，title 来自网页，
-    // 两个都是外部输入
-    page.textContent = r.title ? `· ${r.title}` : '· 还没认领标签页';
-    line.append(sw, who, page);
-    sess.appendChild(line);
-  }
-}
-
-function refreshMark() {
-  chrome.runtime.sendMessage({ __pcPopup: 'sessions' }, (r) => {
-    renderMark(r?.enabled !== false);
-    renderSessions(r?.sessions || []);
-  });
-}
-refreshMark();
-
-const autoGroup = document.getElementById('autoGroup');
-async function loadGroupSetting() {
-  const { autoGroupEnabled } = await chrome.storage.local.get('autoGroupEnabled');
-  autoGroup.checked = autoGroupEnabled === true;
-  autoGroup.disabled = false;
-}
-loadGroupSetting();
-autoGroup.onchange = async () => {
-  autoGroup.disabled = true;
-  try {
-    await chrome.storage.local.set({ autoGroupEnabled: autoGroup.checked });
-  } finally {
-    await loadGroupSetting();
-  }
-};
-
-markbtn.onclick = () => {
-  chrome.storage.local.get('markDisabled', ({ markDisabled }) => {
-    chrome.storage.local.set({ markDisabled: !markDisabled }, () => {
-      // 先落盘再让 background 去贴/摘——它读的就是这个开关
-      chrome.runtime.sendMessage({ __pcPopup: 'markSync' }, () => refreshMark());
+function renderEmailTargets(sourceId,targets) {
+  document.querySelector('#email-fill').hidden = !targets.length;
+  const result = document.querySelector('#email-result');
+  const list = document.querySelector('#email-targets');
+  list.replaceChildren(...targets.map(target=>{
+    const button = document.createElement('button');
+    button.type='button';
+    button.textContent = '填入 ' + new URL(target.url).host;
+    const title = document.createElement('span');
+    title.textContent = target.title || target.label || '标签页 ' + target.tabId;
+    button.append(title);
+    button.addEventListener('click',async event=>{
+      if (!event.isTrusted) return;
+      button.disabled=true;
+      result.hidden=false;
+      result.textContent='正在核对目标页面…';
+      try {
+        const reply=await chrome.runtime.sendMessage({type:'fillSelectedEmailCode',sourceId,
+          tabId:target.tabId,binding:target.binding});
+        result.textContent=reply.error?.message || reply.result.message;
+      } catch {
+        result.textContent='未收到回执，请在目标页核对。';
+      } finally { button.disabled=false; }
     });
-  });
-};
+    return button;
+  }));
+}
 
-l2btn.onclick = () => {
-  chrome.storage.local.get('l2Disabled', ({ l2Disabled }) => {
-    const turningOff = !l2Disabled;
-    if (turningOff) {
-      // 关之前先把还挂着的调试会话断掉，否则开关关了、黄条还留在标签页上，
-      // 而且再也没人会去摘它
-      chrome.runtime.sendMessage({ __pcPopup: 'detachAll' }, () => {
-        chrome.storage.local.set({ l2Disabled: true }, () => renderL2(false));
-      });
-    } else {
-      chrome.storage.local.set({ l2Disabled: false }, () => renderL2(true));
-    }
-  });
-};
+function renderLink(mode, message = '') {
+  const labels = {checking:'检查中',online:'已连接',waiting:'等待 Codex',offline:'连接失效',retry:'重连中'};
+  if (connection.className === mode && detail.textContent === message) return;
+  connection.className = mode;
+  connection.textContent = labels[mode];
+  connection.parentElement.dataset.mode = mode;
+  reconnect.hidden = mode !== 'offline';
+  detail.textContent = message;
+  detail.hidden = !message;
+  updateActivity();
+}
+
+// 只在弹窗打开且后台已连上时检查客户端，过期回执不能覆盖断线或新一轮重连。
+async function checkLink(generation) {
+  try {
+    const reply = await chrome.runtime.sendMessage({type:'checkLink'});
+    if (generation !== linkGeneration) return;
+    const link = reply.result;
+    if (link?.checking) renderLink('checking');
+    else if (!link?.online) renderLink('offline',link?.message || '本机桥接未响应。');
+    else if (link.clientConnected) renderLink('online');
+    else if (link.clientDisconnected) renderLink('offline','客户端已断开，请在 Codex 中再次调用 PBS。');
+    else renderLink('waiting');
+  } catch {
+    if (generation === linkGeneration) renderLink('offline','暂时无法联系扩展后台。');
+  }
+  if (generation === linkGeneration) healthTimer = setTimeout(()=>checkLink(generation),2000);
+}
+
+function updateActivity() {
+  for (const {page,button,badge} of pageRows) {
+    const job = activity.get(page.tabId);
+    const busy = connection.classList.contains('online') && job?.owner === page.owner;
+    button.classList.toggle('busy',busy);
+    if (busy) badge.textContent = job.method === 'wait' ? '等待网页' : '操作中';
+    else badge.textContent = page.selected ? '已选中' : '';
+  }
+}
+
+watchConnection(state => {
+  clearTimeout(healthTimer);
+  const generation = ++linkGeneration;
+  if (state.online) checkLink(generation);
+  else if (state.checking) renderLink('checking');
+  else renderLink('offline',state.message === '已断开' ? '' : state.message);
+}, jobs => {
+  activity = new Map(jobs.map(job=>[job.tabId,job]));
+  updateActivity();
+});
+
+function controlledRow(page,number) {
+  const item = document.createElement('li');
+  const button = pageSwitch(page,showError);
+  const title = document.createElement('span');
+  title.className = 'page-title';
+  title.textContent = button.textContent;
+  const meta = document.createElement('small');
+  const session = document.createElement('span');
+  session.className = 'session';
+  session.style.setProperty('--session-color',sessionColor(number)[1]);
+  session.textContent = 'PBS ' + number;
+  const site = document.createElement('span');
+  site.className = 'site';
+  site.textContent = new URL(page.url).hostname;
+  const badge = document.createElement('span');
+  badge.className = 'operation';
+  meta.append(session,site,badge);
+  button.replaceChildren(title,meta);
+  item.append(button);
+  pageRows.push({page,button,badge});
+  return item;
+}
+
+async function refresh() {
+  const current = ++generation;
+  const [[active], session] = await Promise.all([
+    chrome.tabs.query({active:true,currentWindow:true}),
+    chrome.storage.session.get(null)
+  ]);
+  const url = parseSiteUrl(active?.url);
+  const pauseKey = 'skipSite:' + active?.id;
+  const siteKey = 'siteAccess:' + url?.origin;
+  const grants = session.grants || {};
+  const [settings,hostAllowed,pages] = await Promise.all([
+    chrome.storage.local.get([siteKey, 'allSites']),
+    url && chrome.permissions.contains({origins:[url.protocol+'//'+url.hostname+'/*']}),
+    listControlledTabs(grants,session)
+  ]);
+  // 区分用户关闭 PBS 全站默认和 Chrome 收回站点访问，两者可用的工具栏操作不同。
+  const flags = hostAllowed && siteFlags(settings[siteKey],settings.allSites);
+  if (current !== generation) return;
+  tab = active;
+  const grant = grants[tab?.id];
+  const paused = session[pauseKey] === true;
+  const panel = document.querySelector('#controlled');
+  renderEmailTargets(tab?.id,url?.origin===mailOrigin && flags && !paused ?
+    pages.filter(target=>canReceiveEmailCode(grant,target)) : []);
+  document.querySelector('#no-owner').hidden = pages.length > 0;
+  pageRows = [];
+  panel.querySelector('ul').replaceChildren(...pages.map(page=>controlledRow(page,sessionNumber(page,pages))));
+  updateActivity();
+
+  // 仅在需要恢复或临时授权时保留入口。暂停由控制台管理。
+  const canGrant = hostAllowed && !settings[siteKey]?.blocked && !tab.pendingUrl && tab.status==='complete';
+  toggle.hidden = !canGrant || (!paused && Boolean(flags || grant));
+  toggle.textContent = toggle.hidden ? '' : paused ? '恢复此页' : '允许此页';
+}
+
+function showError(error) {
+  status.textContent = error.message;
+  status.hidden = false;
+}
+toggle.addEventListener('click', async () => {
+  if (toggle.hidden) return;
+  toggle.disabled = true;
+  status.hidden = true;
+  try {
+    const reply = await chrome.runtime.sendMessage({type:'grant', tabId:tab.id, url:tab.url});
+    await refresh();
+    if (reply.error) showError(reply.error);
+  } catch (error) { showError(error); }
+  finally { toggle.disabled = false; }
+});
+reconnect.addEventListener('click', async () => {
+  if (reconnect.hidden) return;
+  clearTimeout(healthTimer);
+  const generation = ++linkGeneration;
+  renderLink('retry');
+  try {
+    const reply = await chrome.runtime.sendMessage({type:'reconnect'});
+    if (reply.error) throw new Error(reply.error.message);
+    if (generation === linkGeneration) healthTimer = setTimeout(()=>checkLink(generation),2000);
+  } catch (error) {
+    if (generation === linkGeneration) renderLink('offline',error.message);
+  }
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  const relevant = area === 'session' ? changes.grants || Object.keys(changes).some(key => key.startsWith('skipSite:')) :
+    area === 'local' && Object.keys(changes).some(key => key === 'allSites' || key.startsWith('siteAccess:'));
+  if (relevant) refresh().catch(showError);
+});
+refresh().catch(showError);
+
+chrome.tabs.onRemoved.addListener(() => refresh().catch(showError));
+chrome.tabs.onUpdated.addListener((_,change) => {
+  if (change.status === 'complete' || change.title || change.url) refresh().catch(showError);
+});

@@ -24,7 +24,6 @@ process.env.PBS_HOME = runtime;
 process.env.PBS_PORT = '0';
 process.env.PBS_NATIVE_CONNECT = 'off';
 const jobfillRoot = process.env.JOBFILL_SKILL_ROOT;
-const enhanced = process.env.PBS_TEST_ENHANCED === '1';
 if (jobfillRoot) process.env.PERSONAL_CHARMING_ROOT = project;
 
 async function until(check, message, timeout = 12000) {
@@ -191,6 +190,9 @@ try {
   const popupPage = await browserContext.newPage();
   await popupPage.goto('chrome-extension://' + id + '/popup.html');
   await popupPage.locator('#connection.online').waitFor();
+  assert.equal(await popupPage.title(), 'Personal Browser Assistant');
+  assert.equal(await popupPage.locator('h1').textContent(), await popupPage.evaluate(() => chrome.runtime.getManifest().name));
+  assert.equal(await popupPage.locator('body').evaluate(body => body.scrollWidth), 320);
   assert.equal(await popupPage.locator('#reconnect').isVisible(),false);
   assert.equal(await popupPage.locator('#toggle').isVisible(),false);
   assert.equal(await popupPage.locator('.current').count(),0);
@@ -249,6 +251,14 @@ try {
   assert.equal(await limitSetting.inputValue(),'16');
   await limitSetting.selectOption('1');
   await until(async()=>await limitPopup.inputValue()==='1','弹窗未同步控制台设置');
+  // 弹窗先同步设置，桥接随后收到新轮询。等新轮询就绪再中断后台，才能验证断线回执。
+  await until(async()=>{
+    const probe=new BridgeClient({client:'doctor'});
+    try {
+      await probe.connect();
+      return probe.extensionOnline && probe.connectionHistory.lastPollLimit===1;
+    } finally { probe.close(); }
+  },'桥接未收到并发上限为 1 的新轮询');
   const failureStart = Date.now();
   const control = await browserContext.newCDPSession(settings);
   await control.send('ServiceWorker.enable');
@@ -381,7 +391,7 @@ try {
       await permissions.locator('#allow-user-scripts cr-toggle[aria-pressed="true"]').waitFor();
     } finally { await permissions.close(); }
   }
-  if ((!jobfillRoot && enhanced) || (jobfillRoot && process.env.PBS_JOBFILL_ENTRY === 'mcp')) await enableChromeUserScripts();
+  if (!jobfillRoot || process.env.PBS_JOBFILL_ENTRY === 'mcp') await enableChromeUserScripts();
   if (process.env.PBS_JOBFILL_ADAPTER) {
     process.env.PERSONAL_CHARMING_ROOT = project;
     const { connectBrowserBridge } = await import(pathToFileURL(path.resolve(process.env.PBS_JOBFILL_ADAPTER)).href);
@@ -423,7 +433,7 @@ try {
     assert.equal(after.fields.find(item => item.selector === field.selector)?.value, field.value);
     assert.equal(await target.locator(field.selector).inputValue(), field.value);
   }
-  if (enhanced) {
+  {
     // 先在没有任何 PBS 站点例外的情况下验证普通表单的真实点击。
     await target.locator('#show').evaluate(el => el.addEventListener('click', event => { el.dataset.trusted = String(event.isTrusted); }, { once: true }));
     await call('click', { tabId, selector: '#show' });
@@ -474,7 +484,7 @@ try {
   await select(tabId, target.url());
   await assert.rejects(attemptOld(), /STALE_SNAPSHOT|DOCUMENT_CHANGED/);
   assert.equal(await target.locator('#nickname').inputValue(), '');
-  if (enhanced) {
+  {
     await settings.close();
     const backgroundControl = await browserContext.newCDPSession(target);
     await backgroundControl.send('ServiceWorker.enable');
