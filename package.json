@@ -1,6 +1,6 @@
 {
   "name": "personal-charming",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "private": true,
   "type": "module",
   "description": "Personal Browser Assistant 通过 MCP 连接本机 Chrome，操作受控网页并核对结果。",

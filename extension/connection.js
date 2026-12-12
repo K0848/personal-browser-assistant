@@ -65,7 +65,7 @@ async function post(route, payload, pairing, signal) {
     if(signal.aborted || !(error instanceof SyntaxError || error instanceof TypeError))throw error;
   }
   throw Object.assign(new Error(typeof detail?.message==='string'?detail.message:'本机服务 HTTP '+res.status),{
-    code:typeof detail?.code==='string'?detail.code:undefined,status:res.status
+    code:typeof detail?.code==='string'?detail.code:undefined,status:res.status,retryAfterMs:detail?.retryAfterMs
   });
 }
 
@@ -105,15 +105,15 @@ function retryDelay(ms,signal) {
   });
 }
 
-async function localConnection() {
-  const reply=await chrome.runtime.sendNativeMessage(nativeHost,{type:'extension-pairing',version:1})
+async function localConnection(recoverFor) {
+  const reply=await chrome.runtime.sendNativeMessage(nativeHost,{type:'extension-pairing',version:1,recoverFor})
     .catch(cause=>{throw Object.assign(new Error('本机连接程序暂不可用',{cause}),{code:'NATIVE_UNAVAILABLE'});});
   if(!reply?.ok)throw Object.assign(new Error('本机 PBS 尚未就绪'),{code:'NATIVE_UNAVAILABLE'});
   if(typeof reply.token!=='string' || !/^[\w-]{43}$/.test(reply.token))throw new Error('本机配对信息无效');
   const endpoint=new URL(reply.endpoint);
   if(endpoint.protocol!=='http:' || endpoint.hostname!=='127.0.0.1' || !endpoint.port ||
       endpoint.username || endpoint.password || endpoint.pathname!=='/' || endpoint.search || endpoint.hash)throw new Error('本机连接地址无效');
-  return {endpoint:endpoint.origin,token:reply.token};
+  return {endpoint:endpoint.origin,token:reply.token,recovery:recoverFor && reply.recovery};
 }
 
 // 回执绑定领取时的地址和配对信息。只发送一次，网络异常时由调用方核对实际页面。
@@ -138,7 +138,7 @@ export function connectBackground(runJob,{retryConflict=false}={}) {
   running=(async()=>{
     try{
       await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
-      const settings=await chrome.storage.local.get(['pairing','connectionPaused','instanceId','parallelLimit']);
+      const settings=await chrome.storage.local.get(['pairing','connectionPaused','instanceId','parallelLimit','pendingNativeInstall']);
       parallelLimit ??= parallelLimitOrDefault(settings.parallelLimit);
       if(controller.signal.aborted)return;
       if(settings.connectionPaused){await setStatus(false,'已断开');return;}
@@ -147,7 +147,11 @@ export function connectBackground(runJob,{retryConflict=false}={}) {
         if(connection?.code==='INSTANCE_CONFLICT'){await setStatus(false,connection.message,connection.code);return;}
       }
       const instance=settings.instanceId || settings.pairing?.instance || crypto.randomUUID();
-      if(!settings.instanceId)await chrome.storage.local.set({instanceId:instance});
+      // 只有首次安装或用户明确重连才可申请恢复。普通后台唤醒不能来回争抢绑定。
+      let firstInstall=!settings.pairing && (!settings.instanceId || settings.pendingNativeInstall===true);
+      if(!settings.instanceId)await chrome.storage.local.set({instanceId:instance,pendingNativeInstall:firstInstall});
+      let allowRecovery=firstInstall || retryConflict;
+      let waitedForOwner=false;
       const manual=settings.pairing && {...settings.pairing,instance,mode:'manual'};
       // 用户明确选择手动连接时直接使用保存的配对码，存量配对仍可作为本机通道的后备。
       let pairing=settings.pairing?.mode==='manual'?manual:undefined;
@@ -160,13 +164,15 @@ export function connectBackground(runJob,{retryConflict=false}={}) {
             await Promise.all(active);
             if(controller.signal.aborted)break;
             refreshPairing=false;
+            allowRecovery=true;
+            waitedForOwner=false;
             await setStatus(false,'正在重新连接本机 PBS…','CONNECTING');
             pairing=settings.pairing?.mode==='manual'?manual:undefined;
             failures=0;
             refreshedNative=false;
           }
           if(!pairing){
-            try { pairing={...await localConnection(),instance,mode:'native'}; }
+            try { pairing={...await localConnection(allowRecovery ? instance : undefined),instance,mode:'native'}; }
             catch(error){if(!manual)throw error;pairing=manual;}
           }
           if(controller.signal.aborted)break;
@@ -182,12 +188,19 @@ export function connectBackground(runJob,{retryConflict=false}={}) {
           try {
             const request = {parallel:true,limit:parallelLimit};
             if (!liveStatus.online) request.probe=true;
+            if (request.probe && pairing.mode==='native' && pairing.recovery) request.recovery=pairing.recovery;
             ({job,limit}=await post('poll',request,pairing,controller.signal));
           } finally {
             pollingWith=undefined;
           }
           failures=0;
           refreshedNative=false;
+          allowRecovery=false;
+          delete pairing.recovery;
+          if(firstInstall){
+            firstInstall=false;
+            await chrome.storage.local.remove('pendingNativeInstall').catch(()=>console.warn('未能清除首次安装标记'));
+          }
           // 唤醒旧轮询得到的空回执只用于结束等待，不能作为新配对成功的证据。
           if(!refreshPairing && (!liveStatus.online || !job)){
             livePairing=pairing;
@@ -221,6 +234,13 @@ export function connectBackground(runJob,{retryConflict=false}={}) {
         catch(error){
           if(stoppingForReload)return;
           if(controller.signal.aborted || error.code==='INSTANCE_CONFLICT')throw error;
+          if(error.code==='OWNER_GRACE' && pairing?.recovery && !waitedForOwner &&
+             Number.isInteger(error.retryAfterMs) && error.retryAfterMs>0 && error.retryAfterMs<=30000){
+            waitedForOwner=true;
+            await setStatus(false,'正在确认原扩展已离线…','CONNECTING');
+            await retryDelay(error.retryAfterMs,controller.signal);
+            continue;
+          }
           if(error.code==='STALE_REPLY')continue;
           if((error.code==='UNAUTHORIZED' || error.status===401) && pairing?.mode==='native' && !refreshedNative){
             refreshedNative=true;
@@ -238,7 +258,8 @@ export function connectBackground(runJob,{retryConflict=false}={}) {
       if(controller.signal.aborted)return;
       if(error.code==='INSTANCE_CONFLICT'){
         controller.abort();
-        await setStatus(false,'本机 PBS 已被另一个扩展实例占用。处理占用后，请手动重连。',error.code);
+        await chrome.storage.local.remove('pendingNativeInstall').catch(()=>console.warn('未能清除首次安装标记'));
+        await setStatus(false,'另一个扩展实例仍有绑定。请先关闭原扩展，再手动重连。',error.code);
       }else{
         await setStatus(false,'等待重连 · '+error.message,error.code);
       }

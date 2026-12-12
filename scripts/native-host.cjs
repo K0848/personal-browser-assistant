@@ -3,6 +3,7 @@
 const { readFile } = require('node:fs/promises');
 const { join, dirname } = require('node:path');
 const { endianness } = require('node:os');
+const { createHmac } = require('node:crypto');
 const littleEndian = endianness() === 'LE';
 const hostName = 'com.pbs_independent.connect';
 
@@ -30,11 +31,24 @@ async function reply() {
   if (request?.type !== 'extension-pairing' || request.version !== 1) throw Error();
   const home = dirname(__dirname);
   const token = (await readFile(join(home, 'extension.key'), 'utf8')).trim();
-  const { endpoint } = JSON.parse(await readFile(join(home, 'client.json'), 'utf8'));
+  const { endpoint, clientToken } = JSON.parse(await readFile(join(home, 'client.json'), 'utf8'));
   if (!/^[A-Za-z0-9_-]{43}$/.test(token) || typeof endpoint !== 'string' ||
       !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(endpoint) ||
       Number(endpoint.split(':').pop()) > 65535) throw Error();
-  return { ok: true, token, endpoint };
+  const result = { ok: true, token, endpoint };
+  // 手动配对码也能发起普通轮询。仅向已在本机登记的扩展发放针对本次换绑的短期证明。
+  if (/^[a-f0-9-]{36}$/i.test(request.recoverFor) && /^[\w-]{43}$/.test(clientToken)) {
+    let previous;
+    try { previous = (await readFile(join(home, 'extension.owner'), 'utf8')).trim(); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (previous && previous !== request.recoverFor) {
+      const issuedAt = Date.now();
+      const proof = createHmac('sha256', clientToken)
+        .update(JSON.stringify(['pbs-rebind', previous, request.recoverFor, issuedAt])).digest('base64url');
+      result.recovery = { issuedAt, proof };
+    }
+  }
+  return result;
 }
 
 if (!process.stdout.isTTY && !process.stdin.isTTY) {

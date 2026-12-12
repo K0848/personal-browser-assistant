@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -341,6 +341,69 @@ test('separate credentials, loopback Host, extension Origin, pinned instance and
   await assert.rejects(startRelay({ home: f.home, port: 0 }), { code: 'EADDRINUSE' });
   const stale = await f.post('/client/call', { method: 'tabs', params: {} }, auth);
   assert.equal((await stale.json()).error.code, 'STALE_SESSION');
+});
+
+async function recoveryFixture(t, options) {
+  const f=await fixture(t,options);
+  await f.poll({probe:true});
+  const readOwner=async()=> (await readFile(join(f.home,'extension.owner'),'utf8')).trim();
+  const original=await readOwner();
+  const sign=(instance,issuedAt=Date.now())=>({
+    issuedAt,proof:createHmac('sha256',f.clientToken)
+      .update(JSON.stringify(['pbs-rebind',original,instance,issuedAt])).digest('base64url')
+  });
+  const recover=(instance,recovery=sign(instance),mode='native')=>
+    f.post('/extension/poll',{probe:true,recovery},{'x-pbs-instance':instance,'x-pbs-connection':mode});
+  return {...f,original,sign,recover,readOwner};
+}
+
+test('换绑需要有效的本机证明，原实例恢复会取消接管，并发重装只有一个赢家',async t=>{
+  const f=await recoveryFixture(t,{staleMs:150});
+  const a=randomUUID(),b=randomUUID();
+  const first=f.sign(a);
+  const early=await f.recover(a,first);
+  assert.equal((await early.json()).error.code,'OWNER_GRACE');
+  await delay(10);
+  await f.poll({probe:true});
+  await delay(180);
+  for (const response of [
+    await f.recover(a,first), await f.recover(a,f.sign(a),'manual'),
+    await f.recover(b,f.sign(a)), await f.recover(a,f.sign(a,Date.now()-31000)),
+    await f.recover(a,{issuedAt:Date.now(),proof:'x'.repeat(43)})
+  ]) assert.equal((await response.json()).error.code,'INSTANCE_CONFLICT');
+  assert.equal(await f.readOwner(),f.original);
+  const outcomes=await Promise.all([f.recover(a),f.recover(b)]);
+  assert.deepEqual(outcomes.map(r=>r.status).sort(),[200,409]);
+  assert.equal(await f.readOwner(),outcomes[0].ok?a:b);
+  assert.equal((await f.post('/extension/poll',{probe:true})).status,409);
+  assert.equal((await f.post('/extension/status',{})).status,409);
+});
+
+test('重装不能打断长轮询、转移排队或在途的写操作，换绑后旧会话失效',async t=>{
+  const f=await recoveryFixture(t,{staleMs:100,pollMs:2000});
+  const next=randomUUID();
+  const client=await f.client('draft').connect();
+  const held=f.poll();
+  await delay(140);
+  assert.equal((await (await f.recover(next)).json()).error.code,'INSTANCE_CONFLICT');
+  const write=client.call('fill',{fields:[]},{tabId:8});
+  const job=await held;
+  assert.equal(job.method,'fill');
+  await delay(130);
+  assert.equal((await (await f.recover(next)).json()).error.code,'INSTANCE_CONFLICT');
+  await f.reply(job,{result:'original'});
+  assert.equal(await write,'original');
+  const queued=client.call('snapshot',{},{tabId:8});
+  await delay(130);
+  assert.equal((await (await f.recover(next)).json()).error.code,'INSTANCE_CONFLICT');
+  const read=await f.poll();
+  await f.reply(read,{result:'old tab'});
+  assert.equal(await queued,'old tab');
+  await delay(130);
+  assert.equal((await f.recover(next)).status,200);
+  await delay(25);
+  assert.equal(client.ws.readyState,3);
+  assert.equal((await (await f.recover(next)).json()).job,null);
 });
 
 test('delivered fill times out with unknown outcome and is never redelivered', async t => {

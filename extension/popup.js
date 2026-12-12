@@ -47,7 +47,7 @@ function renderEmailTargets(sourceId,targets) {
 }
 
 function renderLink(mode, message = '') {
-  const labels = {checking:'检查中',online:'已连接',waiting:'等待 Codex',offline:'连接失效',retry:'重连中'};
+  const labels = {checking:'检查中',online:'已连接',waiting:'已就绪',offline:'连接失效',retry:'重连中'};
   if (connection.className === mode && detail.textContent === message) return;
   connection.className = mode;
   connection.textContent = labels[mode];

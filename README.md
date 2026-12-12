@@ -1,6 +1,6 @@
 # Personal Browser Assistant
 
-当前版本 **0.4.5**。
+当前版本 **0.4.6**。
 
 Personal Browser Assistant（PBS）让本机 MCP 客户端在后台选用 Chrome 的普通 HTTP(S) 网页，读取页面、填写表单并回读结果。点击扩展图标可查看受控网页和正在执行的操作，点击列表中的网页即可切回原标签。
 
@@ -18,7 +18,7 @@ node src/cli.js start
 1. 打开 `chrome://extensions` 并开启开发者模式。
 2. 点击“加载已解压的扩展程序”，选择第一条命令输出的 `extension` 目录。核对扩展名“Personal Browser Assistant”和 Chrome 列出的网站访问、调试等权限。需要页面脚本或 Jobfill 时，在扩展详情页开启“允许用户脚本”。
 3. Windows 默认自动连接。其他平台或自动连接受限时，执行 `node src/cli.js pair`，右键 PBS 图标，进入“选项 → 手动连接”，粘贴扩展配对码。配对码只在本机使用，切勿贴到对话、截图或问题报告中。
-4. 运行 `node src/cli.js doctor`，确认 `relay.extensionOnline` 为 `true`。此时扩展已连通本机服务。首次使用前，弹窗可能显示“等待 Codex”。
+4. 运行 `node src/cli.js doctor`，确认 `relay.extensionOnline` 为 `true`。弹窗显示“已就绪”时，扩展已经连通本机服务，可以直接让 Codex 操作网页。
 5. 新安装可将下列配置加到 MCP 宿主，替换为 `src/cli.js` 的实际绝对路径。PowerShell 可通过 `(Resolve-Path src/cli.js).Path` 获取路径。需要更换安装路径时可参考 [切换与回滚](docs/switch.md)。
 
 ```toml
@@ -30,6 +30,8 @@ args = ["C:/projects/personal-browser-assistant/src/cli.js", "mcp", "--client", 
 重新启动 MCP 客户端，打开一个普通测试网页并让客户端列出标签页。首次调用成功后，保持客户端连接，弹窗会显示“已连接”。选用网页后，弹窗才会显示相应的标题和会话编号。
 
 ## 从旧版本升级
+
+0.4.6 起，Windows 本机自动连接支持卸载后重装。请先停用旧扩展，再从当前安装目录加载。桥接会给原实例留出 12 秒恢复时间。若提示绑定冲突，确认其他 Chrome 配置中的 PBS 已停用、任务已结束，再点“重新连接”。请使用更新后的桥接和扩展。
 
 扩展和服务都从仓库根目录启动。如果之前从子目录安装，先结束当前任务、停用旧扩展，再加载根目录下的 `extension`，同时把 MCP 启动路径改为根目录下的 `src/cli.js`。已有配置指向这两个路径时可沿用。
 

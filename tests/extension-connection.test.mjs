@@ -37,13 +37,15 @@ function simulate(t,{responses,nativeReplies=[{ok:true,token:oldToken,endpoint}]
   const session={};
   const local={instanceId,...(pairing && {pairing})};
   const requests=[];
+  const pairingRequests=[];
   const delays=[];
   let nativeCalls=0;
   globalThis.chrome={
     storage:{local:storage(local),session:storage(session)},
     runtime:{
       getManifest:()=>({version:'0.2.2',permissions:[]}),
-      async sendNativeMessage(){
+      async sendNativeMessage(host, message){
+        pairingRequests.push(message);
         const reply=nativeReplies[Math.min(nativeCalls++,nativeReplies.length-1)];
         if(reply instanceof Error)throw reply;
         return reply;
@@ -65,7 +67,7 @@ function simulate(t,{responses,nativeReplies=[{ok:true,token:oldToken,endpoint}]
     return response;
   });
   return {
-    session,local,requests,delays,nativeCalls:()=>nativeCalls,
+    session,local,requests,pairingRequests,delays,nativeCalls:()=>nativeCalls,
     load:()=>import(`../extension/connection.js?case=${++moduleId}`)
   };
 }
@@ -93,10 +95,36 @@ test('instance conflict stops immediately and stays blocked after a worker wake 
   assert.equal(state.session.connection.code,undefined);
   assert.equal(state.requests.length,3);
   assert.equal(state.nativeCalls(),2);
+  assert.deepEqual(state.pairingRequests.map(r=>r.recoverFor),[undefined,instanceId]);
   await woken.disconnect();
   await woken.connectBackground();
   assert.equal(state.session.connection.message,'已断开');
   assert.equal(state.requests.length,3);
+});
+
+test('新装只申请一次恢复，等待原实例后重试握手，后续轮询和后台唤醒不携带证明',async t=>{
+  const live=pendingPoll();
+  const recovery={issuedAt:Date.now(),proof:'sample'};
+  const state=simulate(t,{nativeReplies:[{ok:true,token:oldToken,endpoint,recovery}],responses:[
+    Response.json({error:{code:'OWNER_GRACE',message:'pending',retryAfterMs:1200}},{status:409}),
+    Response.json({job:null}),live.response,relayError(409,'INSTANCE_CONFLICT','another instance')
+  ]});
+  delete state.local.instanceId;
+  const first=await state.load();
+  const running=first.connectBackground();
+  await live.reached;
+  assert.deepEqual(state.delays,[1200]);
+  assert.equal(state.pairingRequests[0].recoverFor,state.local.instanceId);
+  assert.equal(state.local.pendingNativeInstall,undefined);
+  assert.deepEqual(state.requests.map(r=>r.body.recovery),[recovery,recovery,undefined]);
+  assert.equal(state.session.connection.online,true);
+  await first.disconnect();
+  await running;
+  state.local.connectionPaused=false;
+  const afterWake=await state.load();
+  await afterWake.connectBackground();
+  assert.equal(state.pairingRequests[1].recoverFor,undefined);
+  assert.equal(state.requests[3].body.recovery,undefined);
 });
 
 test('a failed online indicator write cannot swallow an already delivered job',async t=>{

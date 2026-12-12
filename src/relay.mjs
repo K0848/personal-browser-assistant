@@ -1,7 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { localHome, PROTOCOL_VERSION } from './lib/rpc.js';
@@ -82,6 +82,8 @@ export async function startRelay({
   const sockets = new Map();
   let hadMcpClient = false;
   const ownerPath = join(root, 'extension.owner');
+  // 断线立即显示离线，但不能立即判定原扩展已卸载。重启后也给原实例一个恢复窗口。
+  let lastOwnerActivity = Date.now();
   const online = () => Boolean(waiter || Date.now() - lastSeen < staleMs || inFlight.size);
 
   function finish(job, status, payload) {
@@ -166,6 +168,7 @@ export async function startRelay({
   }
 
   function disconnect(session) {
+    if (sessions.get(session.id) !== session) return;
     sockets.delete(session.socket);
     sessions.delete(session.id);
     // 队列中尚未交付的请求可以取消。已交付的请求等待结果，不确认浏览器已撤销它。
@@ -204,16 +207,44 @@ export async function startRelay({
     if (ext) {
       const instance = req.headers['x-pbs-instance'];
       if (typeof instance !== 'string' || !INSTANCE.test(instance)) throw fail(400, 'INSTANCE_REQUIRED', 'Expected a valid extension instance ID');
-      if (owner && instance !== owner) throw fail(409, 'INSTANCE_CONFLICT', 'Another extension instance owns this relay');
+      if (owner && instance !== owner && route !== '/extension/poll')
+        throw fail(409, 'INSTANCE_CONFLICT', 'Another extension instance owns this relay');
       if (!owner && route !== '/extension/poll') throw fail(409, 'NOT_PAIRED', 'Poll to pair the extension');
     }
     return true;
   }
 
-  function pair(req) {
+  function recoverOwner(req, data, instance) {
+    const conflict = fail(409, 'INSTANCE_CONFLICT', 'Another extension instance owns this relay');
+    const {issuedAt, proof} = data.recovery ?? {};
+    const now = Date.now();
+    // 证明绑定当前桥接进程、旧绑定和新实例。30 秒覆盖离线宽限和一次重试，不能当成长期配对码。
+    if (req.headers['x-pbs-connection'] !== 'native' || data.probe !== true ||
+        !Number.isSafeInteger(issuedAt) || issuedAt > now || now - issuedAt > 30000 ||
+        typeof proof !== 'string' || !/^[\w-]{43}$/.test(proof)) throw conflict;
+    const expected = createHmac('sha256', clientToken)
+      .update(JSON.stringify(['pbs-rebind', owner, instance, issuedAt])).digest('base64url');
+    if (!timingSafeEqual(Buffer.from(expected), Buffer.from(proof)) ||
+        stopping || waiter || inFlight.size || pending.length || lastOwnerActivity > issuedAt) throw conflict;
+    const remaining = staleMs - (now - lastOwnerActivity);
+    if (remaining > 0)
+      throw Object.assign(fail(409, 'OWNER_GRACE', 'Waiting for the previous extension'), {retryAfterMs:remaining});
+    // 核验和原子落盘之间不让出事件循环，只有一个新实例能接手。
+    const file = ownerPath + '.' + randomUUID() + '.tmp';
+    writeFileSync(file, instance + '\n', {mode:0o600, flag:'wx'});
+    try { renameSync(file,ownerPath); }
+    catch(error) { unlinkSync(file); throw error; }
+    owner = instance;
+    // 旧客户端可能缓存了上一个浏览器的标签编号，必须重新握手，不能转发旧页面操作或释放任务。
+    for (const session of sessions.values()) session.socket.destroy();
+    sessions.clear();
+    sockets.clear();
+    hadMcpClient = false;
+  }
+
+  function pair(req, data) {
     const instance = req.headers['x-pbs-instance'];
-    // 读取请求体会让出事件循环，因此在真正配对前再次检查归属。
-    if (owner && owner !== instance) throw fail(409, 'INSTANCE_CONFLICT', 'Another extension instance owns this relay');
+    if (owner && owner !== instance) recoverOwner(req, data, instance);
     if (!owner) {
       writeFileSync(ownerPath, instance + '\n', { mode: 0o600, flag: 'wx' });
       owner = instance;
@@ -222,12 +253,15 @@ export async function startRelay({
     extensionVersion=typeof version==='string'&&/^\d+(\.\d+){1,3}$/.test(version)?version:null;
     extensionEdition=['standard','enhanced'].includes(edition)?edition:null;
     extensionConnection=['native','manual'].includes(req.headers['x-pbs-connection'])?req.headers['x-pbs-connection']:null;
-    lastSeen = Date.now();
+    lastOwnerActivity = lastSeen = Date.now();
   }
 
   async function handle(req, res) {
     if (!validate(req, res)) return;
     const data = await bodyOf(req);
+    // 请求体到达期间可能已换绑，旧实例迟到的唤醒、查询和回执都要重新核对归属。
+    if (req.url.startsWith('/extension/') && req.url !== '/extension/poll' && owner !== req.headers['x-pbs-instance'])
+      throw fail(409, 'INSTANCE_CONFLICT', 'Another extension instance owns this relay');
     if (req.url === '/client/shutdown') {
       res.once('finish', () => { void relay.close(); });
       json(res, 200, { stopping: true });
@@ -247,20 +281,20 @@ export async function startRelay({
     if (req.url === '/extension/poll') {
       if (data.parallel === true && data.limit !== undefined && !isParallelLimit(data.limit))
         throw fail(400,'INVALID_LIMIT','并发上限超出可选范围');
-      pair(req);
+      pair(req, data);
       if (waiter) throw fail(409, 'POLL_IN_PROGRESS', 'Only one outstanding poll is supported');
       connectionHistory.lastPollAt=Date.now();
       if(connectionHistory.lastPollClosedAt && !connectionHistory.firstPollAfterCloseAt)
         connectionHistory.firstPollAfterCloseAt=connectionHistory.lastPollAt;
       const entry = {
         limit: data.parallel === true ? parallelLimitOrDefault(data.limit) : 1,
-        send(value) { clearTimeout(entry.timer); waiter = undefined; lastSeen = Date.now(); json(res, 200, value); }
+        send(value) { clearTimeout(entry.timer); waiter = undefined; lastOwnerActivity = lastSeen = Date.now(); json(res, 200, value); }
       };
       connectionHistory.lastPollLimit = entry.limit;
       entry.timer = setTimeout(() => entry.send({ job: null }), Math.min(pollMs, 10000));
       waiter = entry;
       res.once('close', () => {
-        if (waiter === entry) { clearTimeout(entry.timer); waiter = undefined; lastSeen = 0; connectionHistory.lastPollClosedAt=Date.now(); connectionHistory.firstPollAfterCloseAt=null; }
+        if (waiter === entry) { clearTimeout(entry.timer); waiter = undefined; lastSeen = 0; lastOwnerActivity=connectionHistory.lastPollClosedAt=Date.now(); connectionHistory.firstPollAfterCloseAt=null; }
       });
       dispatch();
       // 首次连接和故障恢复只需一次真实握手，空闲时也及时确认在线。
@@ -274,7 +308,7 @@ export async function startRelay({
       const hasError = Object.hasOwn(data, 'error');
       if (hasResult === hasError || (hasError && !(record(data.error) && typeof data.error.code === 'string' && typeof data.error.message === 'string')))
         throw fail(400, 'INVALID_REPLY', 'Expected exactly one result or structured error');
-      lastSeen = Date.now();
+      lastOwnerActivity = lastSeen = Date.now();
       if (done.wait && hasError && data.error.code === 'WAIT_TIMEOUT' && deferWait(done)) {
         json(res, 200, {ok:true});
         return;
@@ -312,7 +346,7 @@ export async function startRelay({
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch(error => {
-      const detail = error.status ? { code: error.code, message: error.message } : { code: 'RELAY_ERROR', message: 'Local relay error' };
+      const detail = error.status ? { code: error.code, message: error.message, retryAfterMs:error.retryAfterMs } : { code: 'RELAY_ERROR', message: 'Local relay error' };
       json(res, error.status ?? 500, { error: detail });
     });
   });

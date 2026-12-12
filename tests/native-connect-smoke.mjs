@@ -135,6 +135,7 @@ try {
   const popup = await context.newPage();
   await popup.goto('chrome-extension://' + id + '/popup.html');
   await popup.locator('#connection.waiting').waitFor({timeout:5000});
+  assert.equal(await popup.locator('#connection').innerText(),'已就绪');
   assert.equal(await popup.locator('#reconnect').isVisible(),false);
   const controller = await new BridgeClient({client:'codex',label:'MCP'}).connect();
   try {
@@ -147,6 +148,25 @@ try {
   assert.equal(await popup.locator('#controlled li').count(),0);
   assert.equal(await popup.locator('.page-switch').count(),0);
   await popup.close();
+  // 真实卸载会清空扩展内部编号，但桥接仍保留旧绑定。直接重装，不修改任何配对文件。
+  const previousOwner=await readFile(path.join(home,'extension.owner'),'utf8');
+  await cdp.send('Extensions.uninstall',{id});
+  assert.equal((await cdp.send('Extensions.loadUnpacked',{path:extension})).id,id);
+  const reinstalled=await context.newPage();
+  await reinstalled.goto('chrome-extension://'+id+'/popup.html');
+  await reinstalled.locator('#connection.waiting').waitFor({timeout:25000});
+  assert.equal(await reinstalled.locator('#connection').innerText(),'已就绪');
+  assert.notEqual(await readFile(path.join(home,'extension.owner'),'utf8'),previousOwner);
+  const fresh=await new BridgeClient({client:'codex',label:'MCP'}).connect();
+  try {
+    await reinstalled.locator('#connection.online').waitFor({timeout:5000});
+    const {tabs}=await fresh.call('tabs',{action:'list'});
+    const {tabId}=tabs.find(t=>t.url===testUrl);
+    await fresh.call('tabs',{action:'select',expectedUrl:testUrl,tabId},{tabId});
+    await fresh.call('fill',{fields:[{selector:'#note',text:'reinstalled'}]},{tabId});
+    assert.equal(await target.locator('#note').inputValue(),'reinstalled');
+  } finally { fresh.close(); }
+  console.log('PASS 卸载重装自动恢复、已就绪、已连接和重装后填写读回');
   console.log('PASS Windows Chrome ' + context.browser().version() +
     ' · 空白配置直接加载扩展，Native 自动连接、普通 HTTPS 默认列页、认领、填写与 DOM 读回');
 } finally {

@@ -20,7 +20,7 @@ export function createHandler(client) {
       const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
       const requested = request.params.protocolVersion;
       return { ...envelope, result: { protocolVersion: versions.includes(requested) ? requested : versions[0],
-        capabilities: { tools: {} }, serverInfo: { name: 'personal-charming', version: '0.4.5' } } };
+        capabilities: { tools: {} }, serverInfo: { name: 'personal-charming', version: '0.4.6' } } };
     }
     if (request.method === 'ping') return { ...envelope, result: {} };
     if (!initialized) return fail(-32002, 'Initialize first');
