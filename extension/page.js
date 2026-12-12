@@ -1,5 +1,5 @@
 // Chrome 将这个函数复制进授权文档的隔离上下文，函数体仅依赖页面原生 API。
-export async function operateOnPage(method, expectedUrl, params, binding, nextSnapshotId, frameIndex = 0, preflight = false, requiredFrameOrigin = null, requiredFramePath = null) {
+export async function operateOnPage(method, expectedUrl, params, binding, nextSnapshotId, frameIndex = 0, preflight = false, requiredFrameOrigin = null, requiredFramePath = null, allowBasic = false) {
   const fail = (code, message) => ({error: {code, message}});
   const root = globalThis;
   if (requiredFrameOrigin && (root.origin !== requiredFrameOrigin || root.top === root)) return fail("PERMISSION_DENIED","嵌入文档来源与授权不符。");
@@ -70,16 +70,56 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     if (element instanceof HTMLSelectElement && element.multiple) return [...element.selectedOptions].map(option => option.value);
     return element.value;
   }
-  function sensitive(element) {
-    const metadata = [element.autocomplete, element.id, element.name, element.placeholder, element.getAttribute("aria-label"), label(element)].join(" ");
+  function sensitive(element, basic = false) {
+    let metadata = [element.autocomplete, element.id, element.name, element.placeholder, element.getAttribute("aria-label"), label(element)].join(" ");
+    if (basic) metadata = metadata.replace(/consent|agreement|同意协议|隐私协议/gi, "");
     if (/e[-_ ]?mail.{0,18}code|(?:邮箱|邮件|电邮).{0,10}动态码/i.test(metadata)) return true;
     return /password|passwd|pwd|passphrase|secret|token|credential|security.?code|verification|one.?time|otp|pin\b|api.?key|private.?key|credit.?card|card.?(?:number|no\b)|cc-|cvc|cvv|social.?security|ssn\b|id.?card|passport|consent|agreement|purchase|payment|密码|口令|令牌|密钥|验证码|校验码|安全码|银行卡|信用卡|身份证|证件号|护照|同意协议|隐私协议|授权扣款|支付|确认申请|确认投递/i.test(metadata);
   }
+  // 协议只能凭登录/注册上下文和完整的可见文案识别，不能由字段名或调用方自行宣称。
+  function basicAgreement(element) {
+    if (!allowBasic || frameIndex || requiredFrameOrigin || view !== view.top ||
+        element.type !== "checkbox" || element.indeterminate) return "";
+    const scope = element.closest('form,dialog,[role=dialog],[aria-modal=true],.lg_loginbox_modal');
+    if (!scope) return "";
+    const buttons = [...scope.querySelectorAll('h1,h2,h3,legend,button,input[type=submit],[role=button]')]
+      .filter(visible).map(n => (n.tagName === "INPUT" ? n.value : n.innerText).trim());
+    if (!buttons.some(t => /^(?:账号密码|手机|短信|立即|免费|快速)?(?:登录|注册)$|^(?:log in|sign in|sign up|register|create account)$/i.test(t)) &&
+        !/登录|注册|login|register/i.test(scope.className)) return "";
+    if (![...scope.querySelectorAll('input[type=password],input[autocomplete=username],input[autocomplete=one-time-code]')].some(visible)) return "";
+    const row = element.closest('.agreement-list,[data-testid=agreementList]');
+    const ctrip = /(^|\.)ctrip\.com$/i.test(location.hostname) && scope.matches('.lg_loginbox_modal') &&
+      element.id === 'checkboxAgreementInput' && row?.querySelectorAll('input[type=checkbox]').length === 1;
+    // 携程的标签为空，必选提示和两份协议链接在同一行的相邻节点内。
+    if (!element.required && element.getAttribute('aria-required') !== 'true' && !ctrip) return "";
+    const labels = [...element.labels || []].filter(visible);
+    const labelRow = labels.length === 1 ? labels[0].parentElement : null;
+    const wrapper = row || (labelRow && labelRow !== scope && !labelRow.matches("form,body,main") &&
+      labelRow.querySelectorAll("input,select,textarea,button").length === 1 ? labelRow : null);
+    const text = (wrapper?.innerText || labels.map(n=>n.innerText).join(" ")).trim();
+    if (!text || text.length > 160) return "";
+    const meta = [element.name,element.id,element.title,element.getAttribute("aria-label"),
+      ...["aria-labelledby","aria-describedby"].flatMap(key=>(element.getAttribute(key)||"").split(/\s+/)
+        .filter(Boolean).map(id=>document.getElementById(id)?.textContent || "")),
+      ...labels.map(n=>n.textContent),text].join(" ");
+    if (/marketing|promo|subscribe|advert|sharing|third.party|authorize|payment|purchase|renew|contract|signature|credit|password|passport|debit|transfer|optional|营销|推送|接收|订阅|短信|广告|推荐|共享|分享|第三方|授权|代扣|扣款|支付|续费|免密|签署|合同|声明|承诺|可选|非必选/i.test(meta)) return "";
+    let exact = text.normalize('NFKC').replace(/[\s《》〈〉「」【】。]/g,"");
+    if (ctrip) exact = exact.replace(/^请先阅读并勾选协议/,"").replace("同意携程的","同意");
+    const basic = /^(?:我|本人)?(?:已|已经)?(?:阅读(?:并|且)?)?(?:同意|接受)(?:(?:用户|会员|注册|用户注册|用户服务|服务|使用)(?:协议|条款)(?:和|及|与|、|,|&)?(?:隐私政策|隐私协议|个人信息保护政策|隐私保护政策)?|隐私政策|隐私协议|个人信息保护政策|隐私保护政策)$/;
+    const english = /^(?:i)?(?:agree(?:to)?|accept)(?:the)?(?:(?:termsof(?:service|use)|useragreement|termsandconditions)(?:(?:and|&)(?:the)?privacypolicy)?|privacypolicy)\.?$/i;
+    return basic.test(exact) || english.test(exact) ? text : "";
+  }
   function allowed(element) {
-    const consent = element.type === "checkbox" && ((!element.labels?.length && !element.hasAttribute("aria-label") && !element.hasAttribute("aria-labelledby")) ||
-      /consent|accept|agree|authorize|terms|policy|privacy|contract|signature|certify|同意|接受|已阅读|确认|协议|条款|隐私|授权|承诺|签名|签署|声明/i.test([element.name,element.id,label(element),element.getAttribute("aria-describedby")].join(" ")));
-    return editable(element) && visible(element) && !sensitive(element) && !consent &&
-      !element.matches(":disabled, [readonly], [aria-disabled=true]") && !element.closest("a,button,[role=button],[role=link]");
+    if (!editable(element) || !visible(element) || element.matches(":disabled, [readonly], [aria-disabled=true]") ||
+        element.closest("a,button,[role=button],[role=link]")) return false;
+    if (element.type === "checkbox") {
+      if (basicAgreement(element)) return !sensitive(element,true);
+      if (!element.labels?.length && !element.hasAttribute("aria-label") && !element.hasAttribute("aria-labelledby")) return false;
+      const intent = [element.name,element.id,element.title,label(element),element.getAttribute('aria-label'),element.getAttribute("aria-describedby"),
+        element.closest('.agreement-list,[data-testid=agreementList]')?.innerText].join(" ");
+      if (/consent|accept|agree|authorize|terms|policy|privacy|contract|signature|certify|marketing|subscribe|auto.?renew|third.party|同意|接受|已阅读|确认|协议|条款|隐私|授权|承诺|签名|签署|声明|订阅|营销|续费|扣款|数据共享|第三方/i.test(intent)) return false;
+    }
+    return !sensitive(element);
   }
   function comboLabel(element) {
     if (!element?.matches('[role=combobox],p-dropdown,.ui-dropdown') || editable(element) || !visible(element) || sensitive(element) ||
@@ -165,8 +205,10 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
       refs.set(ref, element);
       const tagName = element.localName;
       const role = roleOf(element);
-      const name = editable(element) ? label(element) : actionName(element);
+      const agreement = basicAgreement(element);
+      const name = agreement || (editable(element) ? label(element) : actionName(element));
       const info = {ref, selector: selectorFor(element), label: name, name, tagName, role, type: element.type};
+      if (agreement) info.basicAgreement = true;
       if (editable(element)) {
         info.value = readValue(element, radioGroups);
         info.currentValue = info.value;
@@ -286,7 +328,7 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     const matches = [...document.querySelectorAll(selector || "input,textarea,select,[contenteditable]," + actionSelector)].filter(element =>
       (selector || allowed(element) || safeAction(element)) &&
       (!target.find.role || target.find.role === roleOf(element)) &&
-      (!target.find.name || target.find.name === (editable(element) ? label(element) : actionName(element))));
+      (!target.find.name || target.find.name === (basicAgreement(element) || (editable(element) ? label(element) : actionName(element)))));
     if (target.find.nth === undefined) return matches;
     return Number.isInteger(target.find.nth) && matches[target.find.nth] ? [matches[target.find.nth]] : [];
   }
@@ -495,6 +537,8 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     try { element = resolve(params, node => (allowed(node) && ["radio","checkbox"].includes(node.type)) || safeAction(node)); }
     catch { return fail("INVALID_SELECTOR", "点击选择器无效。"); }
     if (!element) return fail("ACTION_BLOCKED", "需要唯一、可见且允许点击的普通控件。");
+    if (basicAgreement(element) && (element.checked || expect?.checked === false))
+      return fail("ACTION_BLOCKED","基础协议只允许勾选，不能反向切换。");
     const selector = selectorFor(element);
     if (preflight === "prepareTrusted") {
       element.scrollIntoView({block:"nearest"});
@@ -533,6 +577,7 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     try { element = resolve(field); }
     catch { return fail("INVALID_SELECTOR", "字段选择器格式错误。"); }
     if (!element || seen.has(element)) return fail("FIELD_UNAVAILABLE", "字段缺失、重复、受保护或无法编辑。");
+    if (basicAgreement(element) && check !== true) return fail("ACTION_BLOCKED","基础协议只允许明确勾选。");
     seen.add(element);
     const select = element instanceof HTMLSelectElement;
     const toggle = ["radio","checkbox"].includes(element.type);

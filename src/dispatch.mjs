@@ -3,8 +3,9 @@ import {dispatchDataTool} from './data-tools.mjs';
 import {attach} from './attach.mjs';
 import {isAbsolute} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {assistBudgetMs,pausedAssistance} from '../extension/assist-policy.js';
 
-export async function dispatchTool(name, args, call) {
+export async function dispatchTool(name, args, call, signal) {
   if(name==='act'){
     const {runBatchActions}=await import('./batch.mjs');
     return runBatchActions(args,(method,params)=>call(method,{...params,tabId:args.tabId}));
@@ -12,16 +13,28 @@ export async function dispatchTool(name, args, call) {
   if(['fetch','network','download'].includes(name))return dispatchDataTool(name,args,call);
   if(name==='upload')return attach(args,call);
   if(name==='ask'){
-    const start=await call(name,{...args,action:'start'});
-    const end=Date.now()+Math.min(600000,Math.max(1000,args.timeout??300000));
+    const timeout=Math.min(assistBudgetMs,Math.max(1000,args.timeout??assistBudgetMs));
+    const deadline=Date.now()+timeout;
+    const start=await call(name,{...args,action:'start',deadline});
+    if(start.state!=='pending')return start;
+    const target={tabId:start.tabId??args.tabId,id:start.id};
+    let outcome,closed;
     try{
-      while(Date.now()<end){
-        await pause(350);
-        const state=await call(name,{tabId:args.tabId,action:'poll',id:start.id});
-        if(state.state!=='pending')return state;
+      while(Date.now()<deadline){
+        await pause(Math.max(1,Math.min(350,deadline-Date.now())),undefined,{signal});
+        if(Date.now()>=deadline)break;
+        const state=await call(name,{...target,action:'poll'});
+        if(state.state!=='pending'){outcome=state;break;}
       }
-      return {state:'timeout',id:start.id};
-    } finally {await call(name,{tabId:args.tabId,action:'close',id:start.id}).catch(()=>undefined);}
+    } finally {
+      // 最后一次轮询和截止之间仍可能收到有效回复。由原文档决定哪个状态先成立。
+      closed=await call(name,{...target,action:'close',cancelled:signal?.aborted===true,
+        expired:!outcome && Date.now()>=deadline}).catch(()=>undefined);
+    }
+    const final=outcome??closed;
+    if(!final)return {state:'unconfirmed',id:start.id,tabId:target.tabId,message:'无法确认网页状态，请重新核对原标签。'};
+    if(['pending','paused','timeout'].includes(final.state))return pausedAssistance({...start,...target});
+    return final;
   }
   if(name==='screenshot' && args.savePath && !isAbsolute(args.savePath))throw new Error('保存文件需要绝对路径');
   const result=await call(name,args);

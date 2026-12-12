@@ -7,6 +7,8 @@ import {runPageJob} from "./frames.js";
 import {handleExtra} from "./browser-extra.js";
 import {parseSiteUrl, siteAccess, siteFlags} from "./access-policy.js";
 import {fillSelectedEmailCode} from './email-fill.js';
+import {assistanceOnPage} from './assistance.js';
+import {assistBudgetMs} from './assist-policy.js';
 
 const popup = chrome.runtime.getURL("popup.html");
 const consolePage = chrome.runtime.getURL("options.html");
@@ -52,8 +54,65 @@ function markSelected(grants,grant) {
   }
 }
 async function badge(tabId, grant) {
-  await chrome.action.setBadgeText({tabId, text: grant ? (grant.owner ? "使用" : "已授") : ""});
+  const key='help:'+tabId;
+  const help=(await chrome.storage.session.get(key))[key];
+  const pending=grant?.owner && help?.binding===grant.binding;
+  await chrome.action.setBadgeText({tabId,text:pending?'求助':grant?(grant.owner?'使用':'已授'):null});
   await showIndicator(tabId,grant).catch(e=>console.warn('显示状态失败',e.message));
+}
+async function updateHelp(tabId, grant, kind, requestId) {
+  const key='help:'+tabId;
+  if(kind) await chrome.storage.session.set({[key]:{binding:grant.binding,kind,requestId}});
+  else await chrome.storage.session.remove(key);
+  const state=await chrome.storage.session.get(null);
+  const count=Object.values(state.grants||{}).filter(g=>g.owner && state['help:'+g.tabId]?.binding===g.binding).length;
+  await chrome.action.setBadgeText({text:count?'!':''});
+  if(grant?.owner)await chrome.action.setBadgeText({tabId,text:kind?'求助':'使用'});
+}
+
+// 求助只跟随已认领的文档。关闭、导航、移交和暂停时撤销原卡片，旧文档消息不能污染新会话。
+function syncHelp(old={},next={}) {
+  for(const id of new Set([...Object.keys(old),...Object.keys(next)])){
+    const a=old[id],b=next[id];
+    if ((!a?.owner && !b?.owner) || (a?.owner===b?.owner && a?.binding===b?.binding && a?.documentId===b?.documentId))continue;
+    const tabId=Number(id);
+    eventTask(async()=>{
+      const live=(await readGrants())[id];
+      if(live?.binding!==b?.binding || live?.owner!==b?.owner || live?.documentId!==b?.documentId)return;
+      if(a?.owner) {
+        await updateHelp(tabId,null,null);
+        await chrome.scripting.executeScript({target:{tabId,documentIds:[a.documentId]},
+          func:binding=>{const monitor=globalThis.__pbsAssistance;if(monitor?.binding===binding)monitor.dispose();},
+          args:[a.binding]}).catch(error=>{
+            // 关闭或导航后原文档已销毁，仅对仍在的文档记录清理失败。
+            if(!tabWasClosed(error) && !/No (frame|document)|Frame .*removed/i.test(error.message))console.warn('清理协助卡片失败');
+          });
+      }
+      if(live?.owner)await chrome.scripting.executeScript({target:{tabId,documentIds:[live.documentId]},
+        func:assistanceOnPage,args:[live.binding,live.url,null,assistBudgetMs]});
+    },tabId);
+  }
+}
+
+async function receiveHelp(message,sender) {
+  const tabId=sender.tab?.id;
+  if(sender.id!==chrome.runtime.id || sender.frameId!==0 || !Number.isInteger(tabId))return false;
+  return runOrdered(async()=>{
+    const grant=(await readGrants())[tabId];
+    if(!grant?.owner || grant.binding!==message.binding || grant.url!==sender.url ||
+       grant.documentId!==sender.documentId || !matchesSiteDocument(await readTopDocument(tabId),grant))return false;
+    if(message.type==='assistCheck'){
+      const state=await chrome.storage.session.get(['skipSite:'+tabId,'help:'+tabId]);
+      if(state['skipSite:'+tabId] || state['help:'+tabId]?.binding!==grant.binding)return false;
+      if(grant.siteGranted)return Boolean(await siteAccess(grant.url));
+      const key='siteAccess:'+new URL(grant.url).origin;
+      return !(await chrome.storage.local.get(key))[key]?.blocked;
+    }
+    if(![null,'ask','login','register','password','reply','handling','paused'].includes(message.kind))return false;
+    if(message.kind && !/^[a-f0-9-]{36}$/.test(message.requestId))return false;
+    await updateHelp(tabId,grant,message.kind,message.requestId);
+    return true;
+  });
 }
 async function groupClaim(page) {
   try { await groupControlledTab(page); }
@@ -84,6 +143,7 @@ function eventTask(operation, tabId) {
 chrome.tabs.onRemoved.addListener(tabId => eventTask(() => revoke(tabId, true),tabId));
 chrome.tabs.onReplaced.addListener((_, oldId) => eventTask(() => revoke(oldId, true),oldId));
 chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area==='session' && changes.grants)syncHelp(changes.grants.oldValue,changes.grants.newValue);
   if (area==='local' && changes.groupTabs?.newValue===true) {
     eventTask(async()=>{
       for (const page of Object.values(await readGrants())) {
@@ -226,10 +286,26 @@ async function finishNavigation(job, result, options) {
 }
 async function handleJob(job) {
   const {sessionId, method, params = {}} = job;
+  // 仅供当前 MCP 连接查询，不枚举其他页面，不传递回复原文或网站内容。
+  if(method==='tabs' && params.action==='assistState'){
+    const grants=await readGrants();
+    const own=Object.values(grants).filter(g=>g.owner===sessionId);
+    const data=await chrome.storage.session.get(own.map(g=>'help:'+g.tabId));
+    return {pages:own.map(g=>{
+      const h=data['help:'+g.tabId];
+      return {tabId:g.tabId,binding:g.binding,...(h?.binding===g.binding && h?.requestId ?
+        {kind:h.kind,requestId:h.requestId}:{})};
+    })};
+  }
   if (typeof sessionId !== "string" || !sessionId || !params || typeof params !== "object") reject("INVALID_PARAMS", "会话或参数无效。");
   if (method === "tabs" && params.action === "list") {
     const session = await chrome.storage.session.get(null);
-    return {tabs:await listAccessibleTabs(session.grants || {},session,sessionId)};
+    const tabs=await listAccessibleTabs(session.grants || {},session,sessionId);
+    for(const tab of tabs){
+      const grant=session.grants?.[tab.tabId],help=session['help:'+tab.tabId];
+      if(help && grant?.owner===sessionId && grant.binding===help.binding)tab.assistance=help.kind;
+    }
+    return {tabs};
   }
   if (method === "tabs" && params.action === "new") {
     let url;
@@ -252,7 +328,7 @@ async function handleJob(job) {
     } finally { opening.delete(tab.id); }
   }
   const requestedTab = job.tabId ?? params.tabId;
-  const session = await chrome.storage.session.get(requestedTab ? ['grants','skipSite:'+requestedTab] : ['grants']);
+  const session = await chrome.storage.session.get(requestedTab ? ['grants','skipSite:'+requestedTab,'help:'+requestedTab] : ['grants']);
   const grants = session.grants || {};
   if (method === "tabs" && params.action === "release") {
     const owned = Object.values(grants).filter(g => g.owner === sessionId);
@@ -327,14 +403,60 @@ async function handleJob(job) {
     return {tabId, ownershipVerified: true};
   }
   if (grant.owner !== sessionId) reject("NOT_OWNER", "请先在当前会话认领该网页。");
+  if(method==='tabs' && params.action==='assistDelivery'){
+    const help=session['help:'+tabId];
+    if(!help || help.kind!=='reply' || help.binding!==grant.binding || params.binding!==grant.binding ||
+       help.requestId!==params.requestId)return {current:false};
+    const [entry]=await chrome.scripting.executeScript({
+      target:{tabId,documentIds:[grant.documentId]},
+      func:(binding,id,stage)=>{
+        const m=globalThis.__pbsAssistance;
+        return m?.binding===binding && m.delivery(id,stage);
+      },args:[grant.binding,params.requestId,params.stage]
+    });
+    return {current:entry?.result===true};
+  }
   if(method==='status'){
     grant={...grant,intent:String(params.text||'PBS').slice(0,80)};
     await updateGrant(grant,false);
     await badge(tabId,grant);
     return {tabId,text:grant.intent};
   }
+  const help=session['help:'+tabId];
+  const waiting=help?.kind==='reply' && help.binding===grant.binding;
+  const paused=help?.kind==='paused' && help.binding===grant.binding;
+  const finishing=method==='ask' && ['poll','close'].includes(params.action);
+  // 仅在取到原文档的新快照后解除暂停。重新选页、收起卡片都不能代替这一步。
+  if(paused && !finishing && !['snapshot','read_text','query','screenshot'].includes(method))
+    reject('TASK_PAUSED','任务已暂停。收到用户继续指令后，先对原标签调用 snapshot 核对当前页面。');
+  // 用户可能已要求改走另一条路径。禁止旧指令继续写入，先让原会话读取当前页面和回复。
+  if(waiting && !['ask','snapshot','query','read_text','screenshot'].includes(method))
+    reject('USER_REPLIED','用户已回复，请先对当前标签调用 snapshot 或 ask，核对页面后再继续。');
   if (method==='tabs') return executePageJob(job,grant,expectedUrl,access);
-  return trackPageOperation(grant,method,()=>executePageJob(job,grant,expectedUrl,access));
+  const result=await trackPageOperation(grant,method,()=>executePageJob(job,grant,expectedUrl,access));
+  if(paused && method==='snapshot'){
+    const [entry]=await chrome.scripting.executeScript({
+      target:{tabId,documentIds:[grant.documentId]},
+      func:(binding,id)=>{
+        const monitor=globalThis.__pbsAssistance;
+        return monitor?.binding===binding ? monitor.review(id) : null;
+      },args:[grant.binding,help.requestId]
+    });
+    if(!entry?.result)reject('TAB_CHANGED','网页已变化，请重新确认原任务。');
+    result.assistance={...entry.result,tabId};
+  }
+  if(waiting && method==='snapshot'){
+    const [reply]=await chrome.scripting.executeScript({target:{tabId,documentIds:[grant.documentId]},
+      func:binding=>{
+        const monitor=globalThis.__pbsAssistance;
+        return monitor?.binding===binding ? monitor.takeReply() : null;
+      },args:[grant.binding]});
+    if(reply?.result?.reply){
+      result.userReply=reply.result.reply;
+      result.assistanceId=reply.result.requestId;
+    }
+  }
+  return result;
 }
 
 async function executePageJob(job,grant,expectedUrl,access) {
@@ -436,7 +558,7 @@ async function runStep(job) {
     checkDeadline(job);
     return handleJob(job);
   };
-  if (action==='new' || action==='list' || method==='reload') return execute();
+  if (action==='new' || action==='list' || action==='assistState' || method==='reload') return execute();
   if (action==='release') return runOrdered(execute);
   let tabId=job.tabId ?? params.tabId;
   if (tabId == null) {
@@ -472,6 +594,10 @@ function runJob(job) {
   return enqueue('session:'+job.sessionId,()=>runSessionJob(job));
 }
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+  if(['assistStatus','assistCheck'].includes(message?.type)){
+    receiveHelp(message,sender).then(result=>respond({result}),()=>respond({result:false}));
+    return true;
+  }
   // 连接设置不进入页面作业队列，断开时可等待当前作业自然结束。
   const send=()=>dispatch(message,sender);
   let work;

@@ -78,9 +78,11 @@ async function checkLink(generation) {
 function updateActivity() {
   for (const {page,button,badge} of pageRows) {
     const job = activity.get(page.tabId);
-    const busy = connection.classList.contains('online') && job?.owner === page.owner;
+    const busy = !page.help && connection.classList.contains('online') && job?.owner === page.owner;
     button.classList.toggle('busy',busy);
-    if (busy) badge.textContent = job.method === 'wait' ? '等待网页' : '操作中';
+    button.classList.toggle('needs-help',Boolean(page.help));
+    if(page.help)badge.textContent={ask:'待协助',login:'待登录',register:'待注册',password:'待输入密码',reply:'已回复',handling:'自行处理中',paused:'任务已暂停'}[page.help];
+    else if (busy) badge.textContent = job.method === 'wait' ? '等待网页' : '操作中';
     else badge.textContent = page.selected ? '已选中' : '';
   }
 }
@@ -141,6 +143,11 @@ async function refresh() {
   const grant = grants[tab?.id];
   const paused = session[pauseKey] === true;
   const panel = document.querySelector('#controlled');
+  for(const page of pages){
+    const help=session['help:'+page.tabId];
+    if(help && help.binding===page.binding)page.help=help.kind;
+  }
+  pages.sort((a,b)=>Number(Boolean(b.help))-Number(Boolean(a.help)));
   renderEmailTargets(tab?.id,url?.origin===mailOrigin && flags && !paused ?
     pages.filter(target=>canReceiveEmailCode(grant,target)) : []);
   document.querySelector('#no-owner').hidden = pages.length > 0;
@@ -183,7 +190,7 @@ reconnect.addEventListener('click', async () => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  const relevant = area === 'session' ? changes.grants || Object.keys(changes).some(key => key.startsWith('skipSite:')) :
+  const relevant = area === 'session' ? changes.grants || Object.keys(changes).some(key => key.startsWith('skipSite:') || key.startsWith('help:')) :
     area === 'local' && Object.keys(changes).some(key => key === 'allSites' || key.startsWith('siteAccess:'));
   if (relevant) refresh().catch(showError);
 });

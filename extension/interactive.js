@@ -1,4 +1,5 @@
 import { borrowNetworkDebugger } from './network-tools.js';
+import { runPageJob } from './frames.js';
 
 function problem(code,message) {throw Object.assign(new Error(message),{code});}
 
@@ -93,6 +94,12 @@ export async function captureOrInput(job,grant,flags,inject) {
     else if(method==='key')el=document.activeElement;
     if(!el?.isConnected)throw new Error('无法唯一定位目标');
     const field=el.closest('input,textarea,select,button,a,[role=button]')||el;
+    // 自定义控件的坐标入口没有协议上下文。复选框及其标签统一交给标准表单入口核验。
+    const checkbox=el.closest('input[type=checkbox]') || el.closest('label')?.control;
+    if (method==='click' && el===checkbox && !opts.dragTo && opts.x==null && opts.y==null)
+      return {standardCheckbox:true};
+    if(checkbox?.type==='checkbox' || el.closest('.checkbox-agreement,[data-testid=checkboxAgreement]'))
+      throw new Error('请通过标准勾选操作处理复选框。');
     const type=field.tagName==='BUTTON'&&!field.form?'button':field.type;
     const name=[type,field.name,field.autocomplete,field.getAttribute('aria-label'),field.textContent?.trim().slice(0,90)].join(' ');
     if(/password|file|submit|payment|captcha|one-time-code|checkout|验证码|支付|最终提交|确认投递|立即投递|提交申请/i.test(name))throw new Error('此控件需要用户操作');
@@ -106,6 +113,8 @@ export async function captureOrInput(job,grant,flags,inject) {
     if(!r.width||!r.height||!(el===hit||el.contains(hit)))throw new Error('控件不可见或被遮挡');
     return {x,y,width:r.width,height:r.height,pageX:r.left+scrollX,pageY:r.top+scrollY};
   },p,method,grant.binding);
+  const pos=method==='screenshot' ? null : await locate();
+  if(pos?.standardCheckbox)return runPageJob(job,grant,grant.url,flags);
   const releaseNetworkDebugger=borrowNetworkDebugger(grant,job.sessionId);
   if(!releaseNetworkDebugger)await chrome.debugger.attach(target,'1.3');
   const send=(name,params={})=>chrome.debugger.sendCommand(target,name,params);
@@ -127,7 +136,6 @@ export async function captureOrInput(job,grant,flags,inject) {
       if(await inject(grant,()=>location.href)!==grant.url)problem('TARGET_CHANGED','截图目标已变化');
       return encodeScreenshot(data,region,p,grant.tabId);
     }
-    const pos=await locate();
     const mouse=(type,x,y,pressed)=>send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:pressed?1:0,clickCount:1});
     if(method==='click'){
       await mouse('mousePressed',pos.x,pos.y,true);
@@ -145,40 +153,4 @@ export async function captureOrInput(job,grant,flags,inject) {
     if(releaseNetworkDebugger)releaseNetworkDebugger();
     else await chrome.debugger.detach(target).catch(()=>undefined);
   }
-}
-export async function askOnPage(grant,p,inject) {
-  if (p.action==='start' && p.focus!==false) await chrome.tabs.update(grant.tabId,{active:true});
-  return inject(grant,(params)=>{
-    const k='__pbsQuestionState';
-    if(params.action==='start'){
-      if(globalThis[k]?.state==='pending')throw new Error('该页已有一个待答请求');
-      const host=document.createElement('aside');host.setAttribute('style','position:fixed;right:16px;bottom:16px;z-index:2147483647');
-      const root=host.attachShadow({mode:'closed'});
-      const box=document.createElement('div');box.style.cssText='padding:16px;max-width:350px;background:#fff;color:#172232;border:1px solid #637582;font:14px system-ui';
-      const heading=document.createElement('strong');heading.textContent=params.title||'Personal Browser Assistant';
-      const prompt=document.createElement('p');prompt.textContent=params.prompt;
-      const state={id:crypto.randomUUID(),state:'pending',host,until:params.until};globalThis[k]=state;
-      for(const item of params.targets||[]){
-        let node=globalThis.__localBrowserSnapshot?.refs?.get(item);
-        if(!node){try{node=document.querySelector(item);}catch{continue;}}
-        if(node?.isConnected)node.animate([{outline:'3px solid #178564'},{outline:'2px solid transparent'}],{duration:2200});
-      }
-      box.append(heading,prompt);
-      for(const [caption,answer] of [['完成','completed'],['取消','cancelled']]){
-        const b=document.createElement('button');b.textContent=caption;b.onclick=event=>{if(event.isTrusted){state.state=answer;host.remove();}};box.append(b);
-      }
-      root.append(box);document.documentElement.append(host);return {id:state.id,state:state.state};
-    }
-    const state=globalThis[k];if(!state||state.id!==params.id)throw new Error('请求已失效');
-    if(params.action==='poll'&&state.state==='pending'&&state.until){
-      const u=state.until;
-      if ((u.selectorExists && document.querySelector(u.selectorExists)) ||
-        (u.textContains && document.body.innerText.includes(u.textContains)) ||
-        (u.urlContains && location.href.includes(u.urlContains))) {
-        state.state='completed';state.host.remove();
-      }
-    }
-    if(params.action==='close'){state.host.remove();delete globalThis[k];}
-    return {id:state.id,state:state.state};
-  },p);
 }

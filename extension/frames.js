@@ -147,7 +147,13 @@ export async function runPageJob(job, grant, expectedUrl, access) {
     const activeId = id || input.snapshotId;
     if (index && !activeId) reject("STALE_SNAPSHOT","跨框架引用需要 snapshotId。");
     const route = index ? await host(activeId,"lookup",{index}) : null;
-    if (!route) return inject(operateOnPage,[method,expectedUrl,input,binding,id,index,check]);
+    if (!route) {
+      // 每次操作重新读取本机选择，旧快照和调用方参数均不能解锁协议框。
+      const allowBasic = !index && (method==='snapshot' || method==='click' ||
+        (method==='fill' && input.fields?.some(f=>f.check===true))) &&
+        (await chrome.storage.local.get('basicAgreements')).basicAgreements===true;
+      return inject(operateOnPage,[method,expectedUrl,input,binding,id,index,check,null,null,allowBasic]);
+    }
     if (!await checkOwner()) reject("PERMISSION_DENIED","当前顶层网页的站点权限不可用。");
     if (await frameAllowed(route.origin) !== route.frameGrantId) reject("PERMISSION_DENIED","嵌入页站点授权已更换或撤销。");
     const current = await chrome.webNavigation.getFrame({tabId:grant.tabId,documentId:route.documentId}).catch(() => null);

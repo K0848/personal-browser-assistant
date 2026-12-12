@@ -55,6 +55,8 @@ export function bindPageSettings() {
   bindSetting(document.querySelector('#marks'),document.querySelector('#marks-feedback'),'showMarks',value=>value!==false);
   bindSetting(document.querySelector('#groupTabs'),document.querySelector('#group-feedback'),'groupTabs',
     value=>value===true,{permissions:['tabGroups']});
+  const agreements=document.querySelector('#basicAgreements');
+  if(agreements)bindSetting(agreements,document.querySelector('#agreement-feedback'),'basicAgreements',value=>value===true);
 }
 
 export function watchConnection(render, onActivity) {

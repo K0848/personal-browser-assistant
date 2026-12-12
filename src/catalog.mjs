@@ -8,7 +8,7 @@ function tool(name,description,properties,required=[]) {
 const page=(name,desc,props={},required=[])=>tool(name,desc,{tabId,...props},required);
 export const definitions=[
   page('tabs','列出可用页面，后台打开、选择或关闭目标页。',{action:{enum:['list','new','select','close']},expectedUrl:s,focus:b,label:s,requireUnowned:b,url:s},['action']),
-  page('snapshot','观察当前文档并取得控件引用。'),
+  page('snapshot','观察当前文档并取得控件引用。遇到 status=paused 时告知用户进度、原因和继续方式并结束本轮。用户说继续后先对原 tabId 重新取快照，核对实际登录结果，勿重放旧操作。'),
   page('fill','填写字段并读回页面的实际值。',{snapshotId:s,fields:{type:'array',minItems:1,maxItems:32,items:obj},submit:b,submitRef:s},['fields']),
   page('type','在目标控件输入文本。',{...locator,text:s,clear:b,real:b,submit:b,expect:obj},['text']),
   page('click','点击指定控件并读取回执。',{...locator,real:b,x:{type:'number'},y:{type:'number'},dragTo:obj,expect:obj}),
@@ -26,7 +26,7 @@ export const definitions=[
   page('status','显示当前会话的操作说明。',{text:s},['text']),
   page('screenshot','截取授权页视口。默认缩放 JPEG，full 取原尺寸 PNG，fullPage 可截取整页。',{focus:b,full:b,fullPage:b,ref:s,snapshotId:s,savePath:s}),
   page('upload','向用户选定的文件控件附加本机文件。',{path:s,selector:s,dropSelector:s},['path']),
-  page('ask','展示需要用户处理的任务并等待答复。',{prompt:s,title:s,focus:b,targets:{type:'array',items:s},timeout:i,until:obj},['prompt']),
+  page('ask','需要用户协助时等待最多 40 秒，timeout 单位毫秒。paused 时向用户说明进度、原因和继续方式并停止本轮。replied 为新建议；用户处理后先核对原页面，不能视为授权或登录成功。勿索要密码、验证码或证件号。',{prompt:s,title:s,suggestion:s,focus:b,targets:{type:'array',items:s},timeout:i,until:obj},['prompt']),
   page('act','按顺序执行受控操作，返回各步结果和核验。',{steps:array,verify:array,snapshotId:s,allowSensitive:b},['steps']),
   tool('learnings','读取或追加所选站点的工作笔记。',{domain:s,save:s}),
   tool('reload','重新加载本机已配对的扩展。',{}),

@@ -7,6 +7,10 @@ import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startRelay } from '../src/relay.mjs';
 import { BridgeClient } from '../src/lib/rpc.js';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 
 async function fixture(t, options = {}) {
   const home = await mkdtemp(join(tmpdir(), 'pbs-relay-test-'));
@@ -50,6 +54,42 @@ async function fixture(t, options = {}) {
   });
   return { home, relay, clientToken, client, post, poll, reply };
 }
+
+test('普通客户端等待人工协助时，独立线程可用同一 MCP 进程，取消不会结束其他对话', {timeout:9000},async t=>{
+  const f=await fixture(t,{pollMs:1500});
+  await f.poll({probe:true});
+  const child=spawn(process.execPath,[fileURLToPath(new URL('../src/mcp.mjs',import.meta.url))],{
+    env:{...process.env,PBS_HOME:f.home,PBS_CLIENT:'codex',PBS_NATIVE_CONNECT:'off',PBS_CODEX_APP_SERVER:''},
+    windowsHide:true,stdio:['pipe','pipe','ignore']});
+  const end=once(child,'exit');
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const send=data=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...data})+'\n');
+  const next=async()=>JSON.parse((await lines.next()).value);
+  try{
+    send({id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}});
+    assert.equal((await next()).id,1);
+    send({id:10,method:'tools/call',params:{name:'tabs',arguments:{action:'select',tabId:71,expectedUrl:'https://example.org/'}}});
+    const selection=await f.poll();
+    await f.reply(selection,{result:{tabId:71,ownershipVerified:true}});
+    assert.equal((await next()).id,10);
+    send({id:2,method:'tools/call',params:{name:'ask',arguments:{prompt:'测试等待',focus:false}}});
+    const question=await f.poll();
+    assert.equal(question.params.action,'start');
+    await f.reply(question,{result:{state:'pending',id:'one',tabId:71}});
+    send({id:3,method:'tools/call',params:{_meta:{threadId:randomUUID()},name:'tabs',arguments:{action:'list'}}});
+    const other=await f.poll();
+    assert.equal(other.params.action,'list');
+    assert.notEqual(other.sessionId,question.sessionId);
+    await f.reply(other,{result:{tabs:[]}});
+    assert.equal((await next()).id,3);
+    send({method:'notifications/cancelled',params:{requestId:2}});
+    const closed=await f.poll();
+    assert.equal(closed.params.action,'close');
+    assert.equal(closed.tabId,71);
+    assert.equal(closed.params.cancelled,true);
+    await f.reply(closed,{result:{state:'cancelled'}});
+  }finally{child.stdin.end();await end;}
+});
 
 test('popup status checks account for live clients without marking an idle bridge online',async t=>{
   const f=await fixture(t,{staleMs:250});

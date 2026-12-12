@@ -1,6 +1,7 @@
 import {handleNetworkTool} from './network-tools.js';
 import {handleAttachment} from './attach.js';
-import {captureOrInput,askOnPage} from './interactive.js';
+import {captureOrInput} from './interactive.js';
+import {askOnPage} from './assistance.js';
 import {siteAccess} from './access-policy.js';
 function refuse(code, message) { throw Object.assign(new Error(message), {code}); }
 const target = grant => ({tabId:grant.tabId, documentIds:[grant.documentId]});

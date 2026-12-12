@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHandler } from '../src/tools.mjs';
+import { dispatchTool } from '../src/dispatch.mjs';
+
+test('截止前最后一次轮询后到达的回复优先于超时，关闭时仍使用最初的标签',async()=>{
+  const response=await dispatchTool('ask',{prompt:'继续？',timeout:1000},async(_,p)=>{
+    if(p.action==='start')return {id:'case',state:'pending',tabId:25};
+    assert.equal(p.tabId,25);
+    if(p.action==='poll')return {id:'case',state:'pending'};
+    assert.equal(p.expired,true);
+    return {id:'case',state:'replied',reply:'换一种方式'};
+  });
+  assert.equal(response.state,'replied');
+  assert.equal(response.reply,'换一种方式');
+});
 
 test('unbound new tab returns its actual URL and prevents implicit writes to the previous tab',async()=>{
   const receipt={tabId:5,url:'https://example.org/login',requestedUrl:'https://example.org/draft',ownershipVerified:false,navigationStatus:'redirected'};

@@ -3,11 +3,12 @@ import {notes} from './notes.mjs';
 import {runJobfill} from './jobfill.mjs';
 import {dispatchTool} from './dispatch.mjs';
 
-export function createHandler(client) {
+export function createHandler(client, assistance) {
   let initialized = false;
   let selected;
   const owned=new Set();
-  return async function handle(request) {
+  return async function handle(request, signal) {
+    const started=Date.now();
     const validId = request && (typeof request.id === 'string' || Number.isSafeInteger(request.id));
     const envelope = { jsonrpc: '2.0', id: validId ? request.id : null };
     const fail = (code, message) => ({ ...envelope, error: { code, message } });
@@ -20,7 +21,7 @@ export function createHandler(client) {
       const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
       const requested = request.params.protocolVersion;
       return { ...envelope, result: { protocolVersion: versions.includes(requested) ? requested : versions[0],
-        capabilities: { tools: {} }, serverInfo: { name: 'personal-charming', version: '0.4.6' } } };
+        capabilities: { tools: {} }, serverInfo: { name: 'personal-charming', version: '0.5.0' } } };
     }
     if (request.method === 'ping') return { ...envelope, result: {} };
     if (!initialized) return fail(-32002, 'Initialize first');
@@ -80,7 +81,14 @@ export function createHandler(client) {
           }
           return result;
         };
-        data = await dispatchTool(name, options, call);
+        data = await dispatchTool(name, options, call,signal);
+        if(assistance){
+          // 辅助通道失败不能把已经完成的网页操作伪装成失败，更不能促使调用方重复写入。
+          try{
+            await assistance.after({method:name,params:options,tabId:data?.tabId??options.tabId??selected,
+              result:data,meta:request.params._meta,signal,started});
+          } catch { /* 旧扩展不提供 assistState，沿用原工具结果和显式 ask。 */ }
+        }
       }
       const result = {content:[{type:'text',text:JSON.stringify(data)}], structuredContent:data};
       if (data.navigationStatus && data.ownershipVerified === false) result.isError = true;
