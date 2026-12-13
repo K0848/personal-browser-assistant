@@ -52,6 +52,7 @@ export function bindPageSettings() {
     select.add(new Option(label, String(n)));
   }
   bindSetting(select,document.querySelector('#parallel-feedback'),'parallelLimit',parallelLimitOrDefault);
+  bindSetting(document.querySelector('#backgroundMode'),document.querySelector('#background-feedback'),'backgroundMode',value=>value!==false);
   bindSetting(document.querySelector('#marks'),document.querySelector('#marks-feedback'),'showMarks',value=>value!==false);
   bindSetting(document.querySelector('#groupTabs'),document.querySelector('#group-feedback'),'groupTabs',
     value=>value===true,{permissions:['tabGroups']});

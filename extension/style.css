@@ -18,7 +18,7 @@ button:disabled { opacity: .5; cursor: default; }
 #parallel-note { margin: 2px 0 0; font-size: 14px; color: #526b77; }
 #parallel-limit { font: inherit; color: #155a66; background: white; border: 1px solid #70898f; border-radius: .35rem; padding: 6px 10px; cursor: pointer; }
 #parallel-feedback { color: #9b3d24; }
-#marks, #groupTabs { display: inline-block; width: auto; margin: 0 .5rem 0 0; vertical-align: middle; }
+#marks, #backgroundMode, #groupTabs { display: inline-block; width: auto; margin: 0 .5rem 0 0; vertical-align: middle; }
 ul { padding-inline-start: 1.3rem; }
 li { margin-bottom: .7rem; }
 li button { margin-left: .5rem; }

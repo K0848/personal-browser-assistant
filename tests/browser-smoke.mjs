@@ -180,6 +180,35 @@ try {
   await second.goto(targetUrl);
   const secondId = (await list()).tabs.find(tab => tab.tabId !== tabId && tab.url === targetUrl).tabId;
   await select(secondId,targetUrl);
+  const requestFocus = () => call('tabs',{action:'select',tabId,expectedUrl:targetUrl,focus:true});
+  await second.bringToFront();
+  for(let i=0;i<3;i++){
+    const receipt=await requestFocus();
+    assert.equal(await activeTab(),secondId,'AI 反复请求 focus:true 抢走了前台');
+    assert.equal(receipt.ownershipVerified,true);
+    assert.equal(receipt.focusSuppressed,true);
+  }
+  await call('fill',{fields:[{selector:'#note',value:'后台编辑'}]});
+  assert.equal(await target.locator('#note').inputValue(),'后台编辑');
+  assert.equal(await activeTab(),secondId);
+  await call('fill',{fields:[{selector:'#note',value:''}]});
+  const extra=await call('tabs',{action:'new',url:targetUrl+'?background',focus:true});
+  assert.equal(extra.focusSuppressed,true);
+  assert.equal(await activeTab(),secondId);
+  for(const mode of [{},{focus:true}]){
+    const reply=await call('ask',{prompt:'检查后台页面',until:{selectorExists:'#note'},timeout:3500,...mode});
+    assert.equal(reply.state,'completed');
+    assert.equal(reply.focusSuppressed,mode.focus);
+    assert.equal(await activeTab(),secondId);
+  }
+  const key='siteAccess:'+new URL(targetUrl).origin;
+  await settings.evaluate(k=>chrome.storage.local.set({[k]:{debug:false}}),key);
+  await assert.rejects(call('screenshot',{focus:true}),/后台截图需要网站调试权限/);
+  assert.equal(await activeTab(),secondId);
+  await settings.evaluate(k=>chrome.storage.local.remove(k),key);
+  await call('tabs',{action:'close',tabId:extra.tabId});
+  console.log('PASS 连续三次前台请求、后台填写、新建、协助与无调试截图均未抢占前台');
+  await select(secondId,targetUrl);
   const beforeGrouping=await layout();
   assert.ok(beforeGrouping.every(tab=>tab.groupId===-1));
   await settings.bringToFront();
@@ -199,6 +228,19 @@ try {
   assert.equal(await popupPage.locator('#controlled li').count(),2);
   assert.equal(await popupPage.locator('#console').count(),0);
   const groupToggle=popupPage.getByRole('switch',{name:'自动分组'});
+  const background=popupPage.getByRole('switch',{name:'后台运行'});
+  await popupPage.locator('#backgroundMode:enabled').waitFor();
+  assert.equal(await background.isChecked(),true);
+  await background.uncheck();
+  await until(async()=>!(await settings.locator('#backgroundMode').isChecked()),'后台设置未同步');
+  await popupPage.reload();
+  await popupPage.locator('#backgroundMode:enabled').waitFor();
+  assert.equal(await background.isChecked(),false);
+  await requestFocus();
+  assert.equal(await activeTab(),tabId);
+  await settings.locator('#backgroundMode').check();
+  await until(()=>background.isChecked(),'控制台恢复后台运行未同步');
+  await select(secondId,targetUrl);
   await popupPage.locator('#groupTabs:enabled').waitFor();
   assert.equal(await groupToggle.isChecked(),false);
   const originalLayout=await layout();

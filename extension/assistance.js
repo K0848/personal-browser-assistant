@@ -517,7 +517,7 @@ export function assistanceOnPage(binding, url, question, budget) {
 
 export async function askOnPage(grant,p,inject) {
   if(p.action==='start'){
-    if(p.focus!==false)await chrome.tabs.update(grant.tabId,{active:true});
+    if(p.focus===true)await chrome.tabs.update(grant.tabId,{active:true});
     const start=await inject(grant,assistanceOnPage,grant.binding,grant.url,p,assistBudgetMs);
     return {...start,tabId:grant.tabId,site:new URL(grant.url).hostname};
   }

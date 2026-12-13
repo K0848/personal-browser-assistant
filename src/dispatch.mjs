@@ -31,10 +31,9 @@ export async function dispatchTool(name, args, call, signal) {
       closed=await call(name,{...target,action:'close',cancelled:signal?.aborted===true,
         expired:!outcome && Date.now()>=deadline}).catch(()=>undefined);
     }
-    const final=outcome??closed;
-    if(!final)return {state:'unconfirmed',id:start.id,tabId:target.tabId,message:'无法确认网页状态，请重新核对原标签。'};
-    if(['pending','paused','timeout'].includes(final.state))return pausedAssistance({...start,...target});
-    return final;
+    let final=outcome??closed??{state:'unconfirmed',id:start.id,tabId:target.tabId,message:'无法确认网页状态，请重新核对原标签。'};
+    if(['pending','paused','timeout'].includes(final.state))final=pausedAssistance({...start,...target});
+    return start.focusSuppressed ? {...final,focusSuppressed:true} : final;
   }
   if(name==='screenshot' && args.savePath && !isAbsolute(args.savePath))throw new Error('保存文件需要绝对路径');
   const result=await call(name,args);

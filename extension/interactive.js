@@ -64,9 +64,9 @@ export async function captureOrInput(job,grant,flags,inject) {
   if(method==='screenshot' && !flags?.debug) {
     if(p.fullPage||p.ref)problem('PERMISSION_DENIED','整页或控件截图需要网站调试权限');
     const tab=await chrome.tabs.get(grant.tabId);
-    if(p.focus && !tab.active)await chrome.tabs.update(grant.tabId,{active:true});
+    if(p.focus===true && !tab.active)await chrome.tabs.update(grant.tabId,{active:true});
     const active=async()=>(await chrome.tabs.query({active:true,windowId:tab.windowId}))[0]?.id;
-    if(await active()!==grant.tabId)problem('PERMISSION_DENIED','后台截图需要网站调试权限');
+    if(await active()!==grant.tabId)problem('PERMISSION_DENIED','后台截图需要网站调试权限。请提示用户手动切到目标页后再截图，勿反复请求前台。');
     const region = await inject(grant,screenshotRegion,p,grant.binding);
     const image=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
     if(await active()!==grant.tabId || await inject(grant,()=>location.href)!==grant.url)problem('TARGET_CHANGED','截图期间目标已改变');

@@ -554,9 +554,15 @@ function checkDeadline(job) {
 async function runStep(job) {
   const {method,params={}}=job;
   const action=method==='tabs' ? params.action : null;
-  const execute=()=>{
+  const execute=async()=>{
     checkDeadline(job);
-    return handleJob(job);
+    // 在出队时核对本机设置。只限制助手发来的前台请求，不影响用户手动切页。
+    if(params.focus!==true)return handleJob(job);
+    const {backgroundMode}=await chrome.storage.local.get('backgroundMode');
+    checkDeadline(job);
+    if(backgroundMode===false)return handleJob(job);
+    const result=await handleJob({...job,params:{...params,focus:false}});
+    return {...result,focusSuppressed:true};
   };
   if (action==='new' || action==='list' || action==='assistState' || method==='reload') return execute();
   if (action==='release') return runOrdered(execute);
@@ -572,7 +578,7 @@ async function runStep(job) {
   }
   // 普通截图会读取窗口当前页；切前台、用户提示和截图不能相互抢占焦点。
   const useFocus=method==='screenshot' || action==='close' || (action==='select' && params.focus) ||
-    (method==='ask' && params.action==='start' && params.focus!==false);
+    (method==='ask' && params.action==='start' && params.focus===true);
   return enqueue('tab:'+tabId,()=>useFocus ? enqueue('focus',execute) : execute());
 }
 

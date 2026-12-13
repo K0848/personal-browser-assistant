@@ -64,7 +64,7 @@ ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 260px; overflow-
 .mark-setting { margin-top: 12px; }
 .agreement-setting { padding-bottom: 0; }
 .mark-setting label, .group-setting label, .parallel-setting label, .agreement-setting label { font-size: 13px; font-weight: 550; cursor: pointer; }
-#marks-note, #group-note, #parallel-note, #agreement-note { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+#marks-note, #background-note, #group-note, #parallel-note, #agreement-note { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
 #marks-note { letter-spacing: -0.05em; }
 input[role=switch] {
   appearance: none; flex: none; width: 36px; height: 21px; padding: 3px; margin: 0;
@@ -79,7 +79,7 @@ input[role=switch]:disabled { cursor: default; opacity: .6; }
 }
 #parallel-limit { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid #56616d; border-radius: 7px; background: #323a43; color: #edf1f4; cursor: pointer; }
 input[role=switch]:focus-visible, #parallel-limit:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-#marks-feedback, #group-feedback, #parallel-feedback, #agreement-feedback { margin: 6px 0 0; color: #edbb78; font-size: 13px; }
+#marks-feedback, #background-feedback, #group-feedback, #parallel-feedback, #agreement-feedback { margin: 6px 0 0; color: #edbb78; font-size: 13px; }
 
 
 #email-fill { border-bottom: 1px solid var(--line); padding: 12px 2px; }
