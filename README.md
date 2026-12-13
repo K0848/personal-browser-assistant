@@ -38,7 +38,3 @@
 **已就绪**表示扩展已连通本机服务，**已连接**表示助手也已接入。[连接排查](docs/guide.md#连接排查)
 
 配对凭据和站点笔记保存在用户主目录的 `.pbs-independent`。助手可能收到网页内容和截图，只连接你信任的客户端。密码和验证码请直接在原网站输入。
-
----
-
-项目早期版本基于 [huashu-chrome](https://github.com/alchaincyf/huashu-chrome) 1.2.0。原作者署名与 MIT 许可见 [LICENSE.browser-upstream](LICENSE.browser-upstream)。
