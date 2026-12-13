@@ -182,6 +182,55 @@ try {
   await select(secondId,targetUrl);
   const requestFocus = () => call('tabs',{action:'select',tabId,expectedUrl:targetUrl,focus:true});
   await second.bringToFront();
+  // 在另一个标签处于前台时，验证延迟出现的自定义标签、动态表单及保存读回。
+  await target.evaluate(()=>{
+    const panel=document.createElement('section');
+    panel.id='delayed-test';
+    panel.style.cssText='margin-top:1800px;padding:32px';
+    panel.innerHTML='<div id="add-tag" hidden>自定义标签</div><div id="tag-form" hidden><input maxlength="6">'+
+      '<button type="button" id="save-once">保存</button></div><button id="no-change" type="button">保存草稿</button>'+
+      '<span class="duplicate">一</span><span class="duplicate">二</span><button id="blocked" type="button">确认投递</button>';
+    document.body.append(panel);
+    const add=panel.querySelector('#add-tag'),form=panel.querySelector('#tag-form');
+    panel.dataset.calls='0';
+    panel.onclick=()=>panel.dataset.calls=String(Number(panel.dataset.calls)+1);
+    setTimeout(()=>{add.hidden=false;},180);
+    add.onclick=()=>setTimeout(()=>{form.hidden=false;},520);
+    panel.querySelector('#save-once').onclick=()=>setTimeout(()=>{form.hidden=true;},400);
+  });
+  assert.equal(await activeTab(),secondId);
+  const openPanel={tabId,selector:'#add-tag',real:true,expect:{visible:'#tag-form input'}};
+  assert.equal((await call('click',openPanel)).verification.passed,true);
+  assert.equal((await call('click',openPanel)).dispatched,false);
+  const savePanel={tabId,selector:'#save-once',expect:{hidden:'#tag-form'}};
+  assert.equal((await call('click',savePanel)).verification.passed,true);
+  assert.equal((await call('click',savePanel)).dispatched,false);
+  await assert.rejects(call('click',{tabId,selector:'#no-change',real:true,expect:{visible:'#missing-toast'}}),/EXPECTATION_FAILED/);
+  for(const [selector,reason] of [['#never',/TARGET_NOT_FOUND/],['#tag-form',/TARGET_HIDDEN/],['.duplicate',/TARGET_AMBIGUOUS/],
+    ['#blocked',/ACTION_BLOCKED/],['[',/INVALID_SELECTOR/]]){
+    await assert.rejects(call('click',{tabId,selector,real:true}),reason);
+  }
+  assert.equal(await target.locator('#delayed-test').getAttribute('data-calls'),'3');
+  const probeSnapshot=await call('snapshot',{tabId});
+  const oldButton=probeSnapshot.elements.find(item=>item.selector==='#no-change');
+  assert.ok(oldButton);
+  await target.evaluate(()=>{
+    const old=document.querySelector('#no-change');
+    old.replaceWith(old.cloneNode(true));
+    const mask=document.createElement('div');
+    mask.id='test-mask';
+    mask.style.cssText='position:fixed;inset:0;z-index:999999;background:white';
+    document.body.append(mask);
+  });
+  await assert.rejects(call('click',{tabId,ref:oldButton.ref,snapshotId:probeSnapshot.snapshotId,real:true}),/STALE_SNAPSHOT/);
+  await assert.rejects(call('click',{tabId,selector:'#no-change',real:true}),/TARGET_OBSCURED/);
+  assert.equal(await target.locator('#delayed-test').getAttribute('data-calls'),'3');
+  await target.evaluate(()=>setTimeout(()=>document.querySelector('#test-mask').remove(),200));
+  assert.equal((await call('click',{tabId,selector:'#no-change'})).dispatched,true);
+  assert.equal(await target.locator('#delayed-test').getAttribute('data-calls'),'4');
+  assert.equal(await activeTab(),secondId);
+  await target.evaluate(()=>{document.querySelector('#delayed-test').remove();scrollTo(0,0);});
+  console.log('PASS 后台延迟标签弹窗、表单关闭、无效果不重放、定位错误分类及前台不变');
   for(let i=0;i<3;i++){
     const receipt=await requestFocus();
     assert.equal(await activeTab(),secondId,'AI 反复请求 focus:true 抢走了前台');

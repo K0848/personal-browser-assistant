@@ -446,7 +446,7 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
   }
   async function complete(result, original) {
     if (!expect) return {result};
-    const deadline = Date.now() + 350;
+    const deadline = Date.now() + (method==="click" ? 1800 : 350);
     let failed;
     do {
       if (!documentIsCurrent()) return fail("READBACK_FAILED", "操作后网页地址已变更，请重新核对。");
@@ -537,16 +537,26 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
   }
   if (method === "click") {
     let element;
-    try { element = resolve(params, node => (allowed(node) && ["radio","checkbox"].includes(node.type)) || safeAction(node)); }
+    try {
+      const candidates=locate(params);
+      if(!candidates.length)return fail(params.ref?"STALE_SNAPSHOT":"TARGET_NOT_FOUND","未找到控件，请重新查看页面。");
+      if(candidates.length!==1)return fail("TARGET_AMBIGUOUS","匹配到多个控件，请指定唯一目标。");
+      const node=candidates[0];
+      if(!visible(node))return fail("TARGET_HIDDEN","控件已隐藏或没有可见尺寸。");
+      if((allowed(node) && ["radio","checkbox"].includes(node.type)) || safeAction(node))element=node;
+    }
     catch { return fail("INVALID_SELECTOR", "点击选择器无效。"); }
     if (!element) return fail("ACTION_BLOCKED", "需要唯一、可见且允许点击的普通控件。");
     if (basicAgreement(element) && (element.checked || expect?.checked === false))
       return fail("ACTION_BLOCKED","基础协议只允许勾选，不能反向切换。");
     const selector = selectorFor(element);
     if (preflight === "prepareTrusted") {
-      element.scrollIntoView({block:"nearest"});
+      element.scrollIntoView({block:"nearest",behavior:"instant"});
       const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-      if (!element.contains(document.elementFromPoint(x,y))) return fail("ACTION_BLOCKED","目标被遮挡。");
+      if (!element.contains(document.elementFromPoint(x,y))) {
+        element.scrollIntoView({block:"center",behavior:"instant"});
+        return fail("TARGET_OBSCURED","目标被遮挡，未点击。请检查弹窗或固定栏。");
+      }
       root.__pbsFinishTrusted = () => {
         const result = {selector,dispatched:true,trusted:true};
         if (element.type === "radio" && (!element.isConnected || !element.checked)) return fail("READBACK_FAILED","未能确认单选项已经选中。");

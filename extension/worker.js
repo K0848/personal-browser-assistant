@@ -459,10 +459,40 @@ async function handleJob(job) {
   return result;
 }
 
+// 动态表单的效果检查在后台计时，避免隐藏页的定时器和动画帧暂停。只有一次派发机会。
+async function clickAndObserve(job,grant,expectedUrl,access) {
+  const {expect,...params}=job.params;
+  const visible=Object.hasOwn(expect,'visible');
+  const selector=visible?expect.visible:expect.hidden;
+  if(Object.keys(expect).length!==1 || typeof selector!=='string' || !selector.trim() ||
+     params.ref?.includes('@f') || params.dragTo || params.submit || params.submitRef)
+    reject('INVALID_PARAMS','请指定一个主文档效果选择器 visible 或 hidden。');
+  const observe=async()=>{
+    const result=await runPageJob({...job,method:'wait',params:{for:'selector',value:selector}},grant,expectedUrl,access);
+    return result.matched===visible;
+  };
+  if(await observe())return {tabId:grant.tabId,dispatched:false,alreadySatisfied:true,verification:{passed:true}};
+  checkDeadline(job);
+  const result=await executePageJob({...job,params},grant,expectedUrl,access);
+  const deadline=Math.min(Date.now()+2400,job.expiresAt??Infinity);
+  do {
+    try {
+      if(await observe())return {...result,verification:{passed:true}};
+    }catch{
+      reject('READBACK_FAILED','点击已发出，原文档无法继续核对。请先读取最新页面，不要重复点击。');
+    }
+    if(Date.now()+100>deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }while(Date.now()<deadline);
+  reject('EXPECTATION_FAILED','点击已发出，未观察到预期的显示变化。请先核对页面和保存结果，不要重复点击。');
+}
+
 async function executePageJob(job,grant,expectedUrl,access) {
   const {sessionId,method,params={}}=job;
   const {tabId}=grant;
   if(method==='wait' && params.for==='idle')return observeIdle(job,grant);
+  if(method==='click' && params.expect && (Object.hasOwn(params.expect,'visible') || Object.hasOwn(params.expect,'hidden')))
+    return clickAndObserve(job,grant,expectedUrl,access);
   if(method==='navigate'){
     const requestedUrl = params.url ? new URL(params.url).href : params.action === 'reload' ? grant.url : undefined;
     const live = await readTopDocument(tabId);

@@ -11,7 +11,7 @@ export const definitions=[
   page('snapshot','观察当前文档并取得控件引用。status=paused 时说明进度、原因和继续方式并结束本轮。用户说继续后先核对原 tabId 的新快照，勿重放。login.state=account_visible 时核对目标页面，避免重复登录。遵循用户指定方式，否则可按 login.action=switch_method 的 ref 切换一次登录面板并重新观察。账号确认、扫码和授权留给用户。'),
   page('fill','填写字段并读回页面的实际值。',{snapshotId:s,fields:{type:'array',minItems:1,maxItems:32,items:obj},submit:b,submitRef:s},['fields']),
   page('type','在目标控件输入文本。',{...locator,text:s,clear:b,real:b,submit:b,expect:obj},['text']),
-  page('click','点击指定控件并读取回执。',{...locator,real:b,x:{type:'number'},y:{type:'number'},dragTo:obj,expect:obj}),
+  page('click','优先用新快照 ref 或唯一 selector，少用坐标。主页面板可指定 expect:{visible:"CSS选择器"} 或 {hidden:"CSS选择器"}，已满足则不点击。dispatched 仅表示已派发，保存需另读回。未见效果先核对实际控件类型、遮挡与结果，勿重复保存或直接要求切前台。',{...locator,real:b,x:{type:'number'},y:{type:'number'},dragTo:obj,expect:obj}),
   page('select','按值选择原生选项。',{...locator,value:{anyOf:[s,{type:'array',items:s}]},values:{type:'array',items:s},expect:obj}),
   page('read_text','读取页面文本。',{format:s}),
   page('query','按选择器查找元素并读取其属性。',{selector:s,contains:s,limit:i,extract:obj,html:{anyOf:[b,i]}}),

@@ -2,6 +2,36 @@ import {operateOnPage} from "./page.js";
 import {borrowNetworkDebugger} from "./network-tools.js";
 import {siteAccess} from "./access-policy.js";
 
+// 在扩展后台等布局稳定，避免依赖隐藏网页里可能暂停的动画帧。这里只重查位置，绝不派发输入。
+export async function stableClick(probe,job){
+  const deadline=Math.min(Date.now()+1200,job.expiresAt??Infinity);
+  let last,reason;
+  do {
+    if(job.expiresAt && Date.now()>=job.expiresAt)reject('QUEUE_TIMEOUT','点击前任务已过期。');
+    try {
+      const point=await probe();
+      if(point?.standardCheckbox || point?.usePageInput)return point;
+      if(!Number.isFinite(point?.x)||!Number.isFinite(point?.y))
+        reject('LOCATION_FAILED','没有取得有效坐标，未点击。请重新获取快照。');
+      if(last && Math.abs(point.x-last.x)<0.5 && Math.abs(point.y-last.y)<0.5){
+        if(job.expiresAt && Date.now()>=job.expiresAt)reject('QUEUE_TIMEOUT','点击前任务已过期。');
+        return point;
+      }
+      last=point;
+      reason=null;
+    }catch(error){
+      if(!['TARGET_HIDDEN','TARGET_OBSCURED','TARGET_NOT_FOUND'].includes(error.code) ||
+         job.params?.x!=null || job.params?.y!=null)throw error;
+      reason=error;
+      last=null;
+    }
+    if(Date.now()+60>deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,60));
+  }while(Date.now()<=deadline);
+  if(reason)throw reason;
+  reject('TARGET_MOVING','控件位置仍在变化，未点击。请重新观察页面。');
+}
+
 // 在顶层隔离世界只读取同源 DOM。外源地址取自可见 iframe 自身的 src，不读取其子文档。
 function registerFrames(expectedUrl, binding, id) {
   if (location.href !== expectedUrl) return {error:{code:"URL_MISMATCH",message:"授权网页地址已改变。"}};
@@ -218,7 +248,8 @@ export async function runPageJob(job, grant, expectedUrl, access) {
       if (!release) await chrome.debugger.attach({tabId:grant.tabId},"1.3");
       const send = (name,args) => chrome.debugger.sendCommand({tabId:grant.tabId},name,args);
       try {
-        const plan = await operate(input,0,null,"prepareTrusted");
+        const prepare=()=>operate(input,0,null,"prepareTrusted");
+        const plan = method==='click' ? await stableClick(prepare,job) : await prepare();
         if (plan.usePageInput) return await operate(input);
         if (method === "click") {
           const mouse = {x:plan.x,y:plan.y,button:"left",clickCount:1};
