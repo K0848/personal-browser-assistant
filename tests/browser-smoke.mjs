@@ -309,6 +309,19 @@ try {
   assert.deepEqual(await layout(),grouped,'关闭分组和状态刷新不应移动已有标签');
   await groupToggle.check();
   await until(async()=>await settings.locator('#groupTabs').isChecked(),'重启分组未同步');
+  const originalGroup = (await groupOf(tabId)).id;
+  const appended = [];
+  for (const suffix of ['one','two']) {
+    const added = await call('tabs',{action:'new',url:targetUrl+'?append='+suffix});
+    appended.push(added.tabId);
+    assert.equal((await groupOf(added.tabId)).id,originalGroup);
+  }
+  const expected = grouped.map(tab=>tab.id);
+  expected.splice(expected.indexOf(tabId)+1,0,...appended);
+  assert.deepEqual((await layout()).map(tab=>tab.id),expected);
+  for (const id of appended) await call('tabs',{action:'close',tabId:id});
+  assert.deepEqual(await layout(),grouped);
+  console.log('PASS 新页按创建顺序跨普通标签归入原组，已有同名组保留原位');
   // 测试页由 Chrome 创建，先观察未认领的状态，再让与相邻页面相同的会话选用。
   const extraUrl=targetUrl+'?neighbour';
   const neighbour=await settings.evaluate(async({secondId,extraUrl})=>{

@@ -114,8 +114,8 @@ async function receiveHelp(message,sender) {
     return true;
   });
 }
-async function groupClaim(page) {
-  try { await groupControlledTab(page); }
+async function groupClaim(page,isNew=false) {
+  try { await groupControlledTab(page,isNew); }
   catch (error) {
     // 标签可能在分组前被关闭或拖动。分组失败不影响已经核验的认领，也不重试移动。
     if (!tabWasClosed(error)) console.warn('受控页分组失败',error.message);
@@ -275,7 +275,7 @@ async function finishNavigation(job, result, options) {
       if(job.method === 'tabs') {
         markSelected(grants,grant);
         await save(grants);
-        await groupClaim(grant);
+        await groupClaim(grant,opening.has(tabId));
       }
     });
     return {...result,...snapshot,url:grant.url,ownershipVerified:true};

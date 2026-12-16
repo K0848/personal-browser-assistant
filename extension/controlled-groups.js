@@ -26,7 +26,7 @@ async function placement(tab) {
 }
 
 // 在授权表的串行队列中调用。只将已认领的单个标签交给 Chrome，绝不移动整个组。
-export async function groupControlledTab(page) {
+export async function groupControlledTab(page,isNew=false) {
   if (!page?.owner || !page.binding || !page.documentId || !page.sessionNumber) return;
   if ((await chrome.storage.local.get('groupTabs')).groupTabs !== true ||
       !await chrome.permissions.contains({permissions:['tabGroups']})) return;
@@ -44,15 +44,21 @@ export async function groupControlledTab(page) {
     if (!old || right===tab.groupId || (old.owner===owner && old.title===title)) return;
   }
 
-  // 远处的组会挤动中间的普通标签。只合并相邻同会话组，否则在原位新建。
-  let destination;
-  for (const id of [left,right]) {
+  // 只有创建当次可以跨越普通标签。多个同名组按建组时间选最早的，旧记录优先。
+  const fresh = isNew && page.createdBy===owner && tab.groupId===-1;
+  const candidates = fresh
+    ? (await chrome.tabGroups.query({windowId:tab.windowId,title})).map(group=>group.id)
+    : [left,right];
+  let destination, earliest=Infinity;
+  for (const id of candidates) {
     if (id===-1 || id===tab.groupId) continue;
     const group = await managedGroup(id,tab.windowId);
-    if (group?.owner===owner && group.title===title) {
+    if (group?.owner!==owner || group.title!==title) continue;
+    if ((group.createdAt ?? 0)<earliest) {
       destination=id;
-      break;
+      earliest=group.createdAt ?? 0;
     }
+    if (!fresh || earliest===0) break;
   }
   const pauseKey = 'skipSite:'+tabId;
   const siteKey = 'siteAccess:'+new URL(page.url).origin;
@@ -69,10 +75,14 @@ export async function groupControlledTab(page) {
       live.documentId!==page.documentId || live.url!==page.url || !matchesSiteDocument(documentState,live)) return;
   if (!current || current.left!==left || current.right!==right) return;
   if (destination!==undefined) {
+    if (fresh) {
+      const target = await managedGroup(destination,tab.windowId);
+      if (target?.owner!==owner || target.title!==title) return;
+    }
     await chrome.tabs.group({tabIds:[tabId],groupId:destination});
     return;
   }
   const id = await chrome.tabs.group({tabIds:[tabId],createProperties:{windowId:tab.windowId}});
   await chrome.tabGroups.update(id,{title,color});
-  await chrome.storage.session.set({[recordKey(id)]:{owner,windowId:tab.windowId,title,color}});
+  await chrome.storage.session.set({[recordKey(id)]:{owner,windowId:tab.windowId,title,color,createdAt:Date.now()}});
 }
