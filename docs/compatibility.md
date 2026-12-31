@@ -1,4 +1,4 @@
-# Personal Browser Assistant 0.5.3 兼容说明
+# Personal Browser Assistant 0.6.0 兼容说明
 
 兼容基线为 0.1.0 版本的提交 `14a42df`。下文的路径和命令均以仓库根目录为准。
 
