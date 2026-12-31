@@ -403,6 +403,16 @@ async function handleJob(job) {
     return {tabId, ownershipVerified: true};
   }
   if (grant.owner !== sessionId) reject("NOT_OWNER", "请先在当前会话认领该网页。");
+  if(method==='tabs' && params.action==='releaseTab'){
+    if(params.tabId!==tabId || !params.expectedUrl || params.expectedUrl!==grant.url)
+      reject('INVALID_PARAMS','释放单页需要明确的标签编号和当前网址。');
+    // 只解除会话绑定，保留原文档授权与创建者。接手的会话重新生成 binding。
+    const next={...grant,owner:null};
+    for(const key of ['selected','label','intent','binding']) delete next[key];
+    await updateGrant(next,false);
+    await badge(tabId,next);
+    return {tabId,released:true};
+  }
   if(method==='tabs' && params.action==='assistDelivery'){
     const help=session['help:'+tabId];
     if(!help || help.kind!=='reply' || help.binding!==grant.binding || params.binding!==grant.binding ||
@@ -541,7 +551,7 @@ async function executePageJob(job,grant,expectedUrl,access) {
     await chrome.tabs.remove(tabId);
     return {tabId, closed: true};
   }
-  if (!["snapshot", "fill", "type", "select", "click", "query", "read_text", "scroll", "wait", "key"].includes(method)) {
+  if (!["snapshot", "fill", "jobfillResidentId", "type", "select", "click", "query", "read_text", "scroll", "wait", "key"].includes(method)) {
     reject("UNSUPPORTED_METHOD", "此方法未提供受授权文档约束的实现。");
   }
   return runPageJob(job,grant,expectedUrl,access);

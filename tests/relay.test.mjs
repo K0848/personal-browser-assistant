@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { runJobfill } from '../src/jobfill.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -54,6 +55,57 @@ async function fixture(t, options = {}) {
   });
   return { home, relay, clientToken, client, post, poll, reply };
 }
+
+test('网申身份证仅取本机资料，绑定原页快照，拒绝混合请求并只返回匹配状态', async t => {
+  const f = await fixture(t,{pollMs:2000});
+  const root = await mkdtemp(join(tmpdir(),'pbs-id-test-'));
+  const previous = process.env.JOBFILL_SKILL_ROOT;
+  process.env.JOBFILL_SKILL_ROOT = root;
+  const dirs = ['data','tools','extension'].map(d => join(root,d));
+  const files = [join(dirs[0],'profile.md'),join(dirs[1],'jobfill-batch-cli.js'),join(dirs[2],'profile.js'),join(root,'request.json')];
+  t.after(async () => {
+    if (previous === undefined) delete process.env.JOBFILL_SKILL_ROOT;
+    else process.env.JOBFILL_SKILL_ROOT = previous;
+    for (const file of files) await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
+    for (const dir of dirs) await rmdir(dir);
+    await rmdir(root);
+  });
+  for (const dir of dirs) await mkdir(dir);
+  await writeFile(files[1],'');
+  await writeFile(files[2],'module.exports = {parse: JSON.parse};');
+  const basic = {idType:'中国-居民身份证',idNumber:'99000020000101001X',birthday:'2000-01-01'};
+  const url='https://fixture.test/jobs#/apply';
+  const request={action:'fillConfirmedResidentId',userConfirmed:true,url,jobTitle:'合成岗位',selector:'#id',snapshotHint:{tabId:42}};
+  const client=f.client('jobfill-test');
+  await f.poll({probe:true});
+  await client.connect();
+  for (const extra of [{userConfirmed:false},{profilePath:files[0]},{number:basic.idNumber},{url:'http://fixture.test/'},{plannedFields:[]}]) {
+    await writeFile(files[3], JSON.stringify({...request,...extra}));
+    await assert.rejects(runJobfill(files[3],{client}),/授权/);
+  }
+  const params={expectedUrl:url,selector:'#id',jobTitle:'合成岗位',userConfirmed:true,snapshotId:'bound'};
+  await writeFile(files[0],JSON.stringify({basic:{...basic,birthday:'2001-01-01'}}));
+  await assert.rejects(client.call('jobfillResidentId',params,{tabId:42}),{code:'ID_PROFILE_BLOCKED'});
+  await writeFile(files[0],JSON.stringify({basic}));
+  for(const extra of [{userConfirmed:false},{number:'caller value'},{fields:[]},{submit:true}])
+    await assert.rejects(client.call('jobfillResidentId',{...params,...extra},{tabId:42}),{code:'ID_PROFILE_BLOCKED'});
+  await writeFile(files[3], JSON.stringify(request));
+  const done=runJobfill(files[3],{client});
+  const claim=await f.poll();
+  assert.equal(claim.params.expectedUrl,url);
+  await f.reply(claim,{result:{tabId:42,ownershipVerified:true}});
+  const snapshot=await f.poll();
+  assert.equal(snapshot.method,'snapshot');
+  await f.reply(snapshot,{result:{url,snapshotId:'bound'}});
+  const job=await f.poll();
+  assert.equal(job.method,'jobfillResidentId');
+  assert.equal(job.tabId,42);
+  assert.deepEqual(job.params,{...params,number:basic.idNumber});
+  await f.reply(job,{result:{matched:true,changed:true,value:basic.idNumber}});
+  const report=await done;
+  assert.equal(report.items[0].readback,'matched');
+  assert.equal(JSON.stringify(report).includes(basic.idNumber),false);
+});
 
 test('普通客户端等待人工协助时，独立线程可用同一 MCP 进程，取消不会结束其他对话', {timeout:9000},async t=>{
   const f=await fixture(t,{pollMs:1500});

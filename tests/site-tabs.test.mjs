@@ -327,3 +327,30 @@ test('an unrelated commit while waiting on back cannot take ownership',async () 
   assert.deepEqual(state.probes,[]);
   assert.deepEqual(state.navigated,['back']);
 });
+test('single-tab handoff verifies owner and URL, preserves siblings and permits fresh claim',async t=>{
+  t.mock.method(chrome.scripting,'executeScript',async({target})=>{
+    assert.deepEqual(target.documentIds,[state.frame.documentId]);
+    return [{result:state.frame.url}];
+  });
+  ownInitialTab();
+  const otherId=tabId+1;
+  state.session.grants[otherId]={...state.session.grants[tabId],tabId:otherId,binding:'sibling'};
+  const send=(owner,action,expectedUrl=initial)=>new Promise(resolve=>chrome.runtime.onMessage.emit(
+    {type:'job',job:{sessionId:owner,method:'tabs',params:{action,tabId,expectedUrl}}},
+    {id:chrome.runtime.id,url:chrome.runtime.getURL('options.html')},resolve));
+  assert.equal((await send('second','select')).error.code,'TAB_OCCUPIED');
+  assert.equal((await send('second','releaseTab')).error.code,'TAB_OCCUPIED');
+  assert.ok((await send(sessionId,'releaseTab',other)).error);
+  assert.equal(state.session.grants[tabId].owner,sessionId);
+  assert.deepEqual((await send(sessionId,'releaseTab')).result,{tabId,released:true});
+  assert.equal(state.session.grants[tabId].owner,null);
+  assert.equal(state.session.grants[otherId].owner,sessionId);
+  const reclaimed=await send('second','select'); assert.equal(reclaimed.error,undefined); assert.equal(reclaimed.result.ownershipVerified,true);
+  const page=state.session.grants[tabId];
+  assert.equal(page.owner,'second');
+  assert.equal(page.createdBy,sessionId);
+  assert.notEqual(page.binding,'before');
+  state.session['skipSite:'+tabId]=true;
+  assert.equal((await send('second','releaseTab')).error.code,'NOT_AUTHORIZED');
+  assert.equal(state.session['skipSite:'+tabId],true);
+});

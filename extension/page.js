@@ -56,23 +56,33 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     return true;
   }
   function editable(element) {
-    return plainEditor(element) || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement ||
+    return kitEditor(element) || plainEditor(element) || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement ||
       (element instanceof HTMLInputElement && ["text", "search", "email", "tel", "url", "number", "date", "month", "radio", "checkbox"].includes(element.type));
   }
-  // 富文本编辑器可能维护段落、标记以及独立模型。只接管明示纯文本或结构简单的 textbox 宿主。
+  // Editor Kit 用子节点存放段落和话题，不能用 innerText 覆盖其模型。
+  function kitEditor(element) {
+    return element instanceof HTMLElement && element.matches(".editor-kit-editor-container .zone-container.editor-kit-container[contenteditable]") &&
+      element.isContentEditable && !element.parentElement?.isContentEditable &&
+      !element.closest('[aria-readonly=true],[aria-disabled=true]') &&
+      !element.querySelector('input,textarea,select,iframe,[contenteditable=true]');
+  }
+  // 仅简单文本宿主可直接赋值。
   function plainEditor(element) {
     return element instanceof HTMLElement && element.isContentEditable && element.hasAttribute("contenteditable") &&
       !element.parentElement?.isContentEditable && (element.contentEditable === "plaintext-only" || element.getAttribute("role") === "textbox") &&
       !element.querySelector("*:not(br):not(div):not(p)");
   }
   function fieldValue(element) {
-    if (plainEditor(element)) return element.innerText;
+    if (kitEditor(element) || plainEditor(element)) return element.innerText;
     if (element instanceof HTMLSelectElement && element.multiple) return [...element.selectedOptions].map(option => option.value);
     return element.value;
   }
   function sensitive(element, basic = false) {
     let metadata = [element.autocomplete, element.id, element.name, element.placeholder, element.getAttribute("aria-label"), label(element)].join(" ");
     if (basic) metadata = metadata.replace(/consent|agreement|同意协议|隐私协议/gi, "");
+    return protectedMetadata(metadata);
+  }
+  function protectedMetadata(metadata) {
     if (/e[-_ ]?mail.{0,18}code|(?:邮箱|邮件|电邮).{0,10}动态码/i.test(metadata)) return true;
     return /password|passwd|pwd|passphrase|secret|token|credential|security.?code|verification|one.?time|otp|pin\b|api.?key|private.?key|credit.?card|card.?(?:number|no\b)|cc-|cvc|cvv|social.?security|ssn\b|id.?card|passport|consent|agreement|purchase|payment|密码|口令|令牌|密钥|验证码|校验码|安全码|银行卡|信用卡|身份证|证件号|护照|同意协议|隐私协议|授权扣款|支付|确认申请|确认投递/i.test(metadata);
   }
@@ -129,7 +139,8 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     const text = selected.innerText.trim();
     return /^(请选择|请选择.{0,12}|select an option|please select|[-—]+)$/i.test(text) ? "" : text;
   }
-  const actionSelector = "button,input[type=button],input[type=submit],a[href],[role=button],[role=link],[role=tab],[role=option],summary";
+  const pickerSelector = 'div[class^="selectBox-"]:has(>div[class^="selectText-"] + span[class^="chevron-"])';
+  const actionSelector = "button,input[type=button],input[type=submit],a[href],[role=button],[role=link],[role=tab],[role=option],summary," + pickerSelector;
   function actionName(element) {
     return element.getAttribute("aria-label") || element.innerText?.trim() ||
       element.getAttribute("title") || (["button","submit"].includes(element.type) ? element.value : "") || label(element);
@@ -137,6 +148,12 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
   function safeAction(element) {
     if (!element?.matches(actionSelector) || !visible(element) || sensitive(element) ||
       element.closest('[aria-disabled=true],:disabled,[contenteditable=true]')) return false;
+    // 只识别有选择提示和箭头的入口，保留后续动作意图检查。
+    if (element.matches(pickerSelector) && (
+      element.closest("a,button,label,[role=button],[role=link],[contenteditable],[disabled]") ||
+      element.querySelector("a,button,input,select,textarea,[role=button],[contenteditable]") ||
+      !/^(?:请选择.{0,24}|内容由AI生成)$/.test(element.innerText.trim()) ||
+      /协议|承诺|签署|签名|订阅|隐私|扣款|续费|授权/.test(element.innerText))) return false;
     // 有的站点用 submit 类型保存模块或切换步骤；按可见用途及表单地址核对。
     const draftAction=/^(保存(?:草稿|本页|本段|本项|修改)?|暂存(?:草稿)?|保存并(?:继续|下一步)|下一步|上一步|预览(?:简历|申请)?|save(?: draft| changes| and continue)?|next(?: step)?|preview)$/i.test((actionName(element)||'').trim());
     const actionUrl=[element.getAttribute('formaction'),element.form?.getAttribute('action'),element.getAttribute('href'),element.id,element.name].filter(Boolean).join(' ');
@@ -208,6 +225,7 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
       const agreement = basicAgreement(element);
       const name = agreement || (editable(element) ? label(element) : actionName(element));
       const info = {ref, selector: selectorFor(element), label: name, name, tagName, role, type: element.type};
+      if (kitEditor(element)) Object.assign(info,{directFillSupported:false,requiresTrustedInput:true});
       if (agreement) info.basicAgreement = true;
       if (editable(element)) {
         info.value = readValue(element, radioGroups);
@@ -237,6 +255,59 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
   if ((params.ref && !params.snapshotId) ||
     (params.snapshotId != null && (!snapshot || params.snapshotId !== snapshot.id || snapshot.binding !== binding))) {
     return fail("STALE_SNAPSHOT", "快照已经失效，请重新查看网页。");
+  }
+  if (method === "jobfillResidentId") {
+    const blocked = () => fail("ID_FIELD_BLOCKED","未确认唯一的网申身份证输入框或现值冲突。");
+    const {number, selector, jobTitle, userConfirmed} = params;
+    if (view !== root.top || frameIndex || requiredFrameOrigin || preflight || !snapshot || !params.snapshotId ||
+        userConfirmed !== true || location.protocol !== "https:" || params.expectedUrl !== location.href ||
+        typeof selector !== "string" || !selector || typeof jobTitle !== "string" || !jobTitle.trim() ||
+        typeof number !== "string" || !/^[1-9]\d{16}[\dX]$/.test(number)) return blocked();
+    function target() {
+      if (!documentIsCurrent() || root.__localBrowserSnapshot !== snapshot) return null;
+      let matches;
+      try { matches = document.querySelectorAll(selector); } catch { return null; }
+      const el = matches[0];
+      if (matches.length !== 1 || !(el instanceof HTMLInputElement) || !["text","tel"].includes(el.type) ||
+          !visible(el) || !sensitive(el) || el.matches(":disabled,[readonly],[aria-disabled=true]") ||
+          el.closest("a,button,[role=button],[role=link],[contenteditable=true]") ||
+          (el.maxLength >= 0 && el.maxLength < 18)) return null;
+      const scope = el.closest('.job-form__wrapper,[data-job-application],main,[role=main]') || el.form;
+      const text = scope?.innerText;
+      if (!text || !text.split("\n").some(line => line.trim() === jobTitle) ||
+          !/职位申请|申请职位|应聘信息|投递简历|简历投递|求职意向|网申表/.test(text) ||
+          !/教育背景|教育经历|个人信息|基本信息|上传简历/.test(text) ||
+          [...document.querySelectorAll('dialog[open],[aria-modal=true]')].some(x => visible(x) && !x.contains(el))) return null;
+      const group = el.closest('[class*="apply-field-"],.form-item,.ant-form-item,.el-form-item,[role=group]');
+      const names = [el.placeholder, el.getAttribute("aria-label"), label(el)].filter(Boolean);
+      const selected = group && [...group.querySelectorAll('select,[class*="display-value"],[role=combobox]')]
+        .filter(visible).map(x => (x instanceof HTMLSelectElement ? x.selectedOptions[0]?.label : x.innerText)?.trim()).filter(Boolean);
+      // 通用“证件号码”需由同一字段里当前选中的证件类型佐证，不能从整页或候选列表推断。
+      const identity = /^(?:中国(?:大陆)?[- ]?)?(?:居民)?身份证$/;
+      if (selected?.length && (selected.length !== 1 || !identity.test(selected[0]))) return null;
+      if (!names.some(s => /^(?:请输入)?(?:本人)?(?:中国)?(?:居民)?身份证(?:号码?)?[：:*]?$/.test(s.trim())) &&
+          !(names.some(s => /^(?:请输入)?证件号码?$/.test(s.trim())) && selected?.length === 1)) return null;
+      const refs = ["aria-labelledby","aria-describedby"].flatMap(attr =>
+        (el.getAttribute(attr) || "").split(/\s+/).map(id => document.getElementById(id)?.textContent));
+      const metadata = [el.id, el.name, el.autocomplete, el.title, ...names, ...refs, group?.innerText].join(" ");
+      if (protectedMetadata(metadata.replace(/身份证|证件号|id[-_ ]?card/gi,"")) ||
+          /动态码|短信码|口令|银行卡|借记卡|卡号|bank.?card|debit.?card|sms.?code|captcha|payment|护照|港澳|他人|监护人|亲属|父亲|母亲|家属|紧急联系人/i.test(metadata)) return null;
+      return el;
+    }
+    const el = target();
+    if (!el || (el.value && el.value !== number)) return blocked();
+    if (el.value === number) return {result:{matched:true,changed:false}};
+    // 聚焦可触发组件重绘。只向核实过的原节点写一次，失去读回时不重放。
+    el.focus({preventScroll:true});
+    if (document.activeElement !== el || target() !== el || el.value) return blocked();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,number);
+    el.dispatchEvent(new Event("input",{bubbles:true,composed:true}));
+    if (documentIsCurrent() && el.isConnected) el.dispatchEvent(new Event("change",{bubbles:true}));
+    if (documentIsCurrent() && el.isConnected) el.blur();
+    await Promise.resolve();
+    if (target() !== el || el.value !== number || !el.validity.valid || el.getAttribute("aria-invalid") === "true")
+      return fail("READBACK_FAILED","已触发填写，无法核实原身份证字段，请先查看页面。");
+    return {result:{matched:true,changed:true}};
   }
   if (method === "query" && params.readback === true) {
     let matches;
@@ -590,6 +661,8 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
     try { element = resolve(field); }
     catch { return fail("INVALID_SELECTOR", "字段选择器格式错误。"); }
     if (!element || seen.has(element)) return fail("FIELD_UNAVAILABLE", "字段缺失、重复、受保护或无法编辑。");
+    if (kitEditor(element) && (method !== "type" || preflight !== "prepareTrusted"))
+      return fail("TRUSTED_INPUT_UNAVAILABLE","富文本编辑器仅支持 type 真实输入，请使用 type 并核对页面预览。");
     if (basicAgreement(element) && check !== true) return fail("ACTION_BLOCKED","基础协议只允许明确勾选。");
     seen.add(element);
     const select = element instanceof HTMLSelectElement;
@@ -621,7 +694,7 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
       return {result:{usePageInput:true}};
     element.focus();
     if (document.activeElement !== element || !allowed(element)) return fail("FIELD_UNAVAILABLE","目标未获得焦点。");
-    if (plainEditor(element)) {
+    if (kitEditor(element) || plainEditor(element)) {
       const range = document.createRange();
       range.selectNodeContents(element);
       if (field.clear === false) range.collapse(false);
@@ -635,6 +708,7 @@ export async function operateOnPage(method, expectedUrl, params, binding, nextSn
       return fail("FIELD_UNAVAILABLE","输入前焦点或目标发生变化。");
     root.__pbsFinishTrusted = () => {
       const current = documentIsCurrent() && resolve(field);
+      if (kitEditor(element) && current !== element) return fail("READBACK_FAILED","富文本编辑器已被替换，请核对页面。");
       if (!current) return fail("READBACK_FAILED","输入后无法读回目标。");
       return complete({trusted:true,fields:[{selector:selectorFor(current),...(field.ref ? {ref:field.ref} : {}),value:fieldValue(current)}]},element);
     };

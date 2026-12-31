@@ -191,6 +191,13 @@ export async function runPageJob(job, grant, expectedUrl, access) {
       current.parentDocumentId !== route.parentDocumentId) reject("DOCUMENT_CHANGED","嵌入页已导航，请重新获取快照。");
     return inject(operateOnPage,[method,route.url,input,binding,id,0,check,route.origin,route.framePath],route.documentId);
   }
+  // 身份证操作不能随普通 fields 分组传播到 iframe，也不接受隐式选页、通用填值或批次动作。
+  if (method === "jobfillResidentId") {
+    if (job.tabId !== grant.tabId || params.expectedUrl !== expectedUrl ||
+        !params.snapshotId || Object.keys(params).some(k => !["expectedUrl","snapshotId","selector","jobTitle","number","userConfirmed"].includes(k)) ||
+        !await checkOwner()) reject("ID_FIELD_BLOCKED","需要独立的网申身份证操作和原页授权。");
+    return inject(operateOnPage,[method,expectedUrl,params,binding,null]);
+  }
   if (method === "snapshot") {
     const id = crypto.randomUUID();
     const {count,unavailable,origins} = await inject(registerFrames,[expectedUrl,binding,id]);

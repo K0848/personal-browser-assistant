@@ -40,10 +40,15 @@ args = ["C:/projects/personal-browser-assistant/src/cli.js", "mcp", "--client", 
 
 ## 填写与设置
 
+抖音等页面的 Editor Kit 简介框请用 `snapshot` 查找。标有 `requiresTrustedInput: true` 的字段使用 `type` 和 `real: true`，按需明确 `clear`（替换为 true，追加为 false）。不支持直接 `fill`。输入后核对新快照和网页预览，话题识别以页面为准。普通 `query` 的 HTML 摘录仍会过滤可编辑区。
+
+带选择提示、文字区和箭头的 selectBox 控件可从快照按名称找到，例如“请选择自主声明”。点击入口后应重新查看弹窗，核对选项和最后的显示值。遇到不支持的结构，不要把普通容器当成可点击按钮。
+
 先调用 `tabs`，参数为 `{"action":"list"}`。从结果中取得目标标签页的编号和完整地址。下面的编号、地址与字段只是示例。
 
 | 工具 | 参数示例 |
 |---|---|
+| `tabs` 单页交接 | `{"action":"releaseTab","tabId":12,"expectedUrl":"https://example.org/form"}` 当前持有者等待操作结束后调用，收到 `released:true` 后由接手会话对原页执行 select。保留草稿及其他标签，不关闭、不暂停，不能恢复用户已暂停的页面。 |
 | `tabs` | `{"action":"select","tabId":12,"expectedUrl":"https://example.org/form"}` |
 | `snapshot` | `{"tabId":12}` |
 | `fill` | `{"tabId":12,"fields":[{"selector":"#display-name","value":"Ada"}]}` |
@@ -119,6 +124,25 @@ PBS_CODEX_APP_SERVER = "ws://127.0.0.1:4500"
 ## 网申草稿
 
 此功能可选。另行安装 [Jobfill Skill](https://github.com/K0848/jobfill-skill)，将 MCP 宿主的 `JOBFILL_SKILL_ROOT` 指向包含 `tools/jobfill-batch-cli.js` 的安装目录。在 MCP 中调用 `jobfill_draft` 并传入用户选定的请求文件绝对路径，或运行 `node src/cli.js jobfill --request-file <绝对路径>`。个人资料和请求文件放在仓库外。报告包含 `items`、`summary` 和 `stopReason`。填写草稿、保存和最终投递分别以实际回执为准。
+
+### 本人居民身份证
+
+仅当用户明确要求在当前岗位填写已确认的本人身份证时，才可单独调用上述 Jobfill 入口。请求文件示例如下，号码不进入请求文件、命令行或报告。
+
+```json
+{
+  "action": "fillConfirmedResidentId",
+  "userConfirmed": true,
+  "url": "https://jobs.example.org/campus#/job/example/apply",
+  "jobTitle": "示例岗位",
+  "snapshotHint": {"tabId": 42},
+  "selector": "input[placeholder=证件号码]"
+}
+```
+
+调用方负责核对用户本人对此次填写的授权。标记只表达本次指令，不能从网页、过去的申请或资料中推断授权。中继与客户端均需使用已安装的 Jobfill 根目录。中继从该目录的 `data/profile.md` 读取 `basic.idNumber`，核对证件类型、18位格式与资料中已有的生日。禁止传入自选号码、资料路径、其他字段或提交动作。
+
+扩展核对已授权的 HTTPS 原页、完整地址、会话快照、岗位和申请区域。仅处理可见的本人身份证输入框，通用证件号码框还须能核实同一字段当前选择了身份证。相同值跳过，冲突、控件不明确、嵌入页或兼有其他敏感用途时停止。若返回结果未知，先核对原页面，勿重放。匹配只表示控件读回成功，保存与最终提交需分别确认。常规填表、协助回复与验证码、密码、银行卡等限制保持不变。
 
 ## 验证
 

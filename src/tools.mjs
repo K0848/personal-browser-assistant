@@ -63,7 +63,7 @@ export function createHandler(client, assistance) {
               owned.add(explicit);selected=explicit;
             }
           }
-          if (method === 'tabs' && ['select','close'].includes(params.action)) params.tabId = target;
+          if (method === 'tabs' && ['select','close','releaseTab'].includes(params.action)) params.tabId = target;
           if (method === 'tabs' && params.action === 'select' && !params.expectedUrl) {
             const list = await client.call('tabs',{action:'list'});
             params.expectedUrl = list.tabs.find(t=>t.tabId===target)?.url;
@@ -75,7 +75,7 @@ export function createHandler(client, assistance) {
             selected=null;
           }
           if (method === 'tabs' && result.ownershipVerified === true) {selected = result.tabId;owned.add(result.tabId);}
-          if (method === 'tabs' && params.action === 'close') {
+          if (method === 'tabs' && (params.action === 'close' || (params.action === 'releaseTab' && result.released === true))) {
             owned.delete(target);
             if (selected === target) selected = null;
           }

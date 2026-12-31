@@ -5,13 +5,14 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFil
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { localHome, PROTOCOL_VERSION } from './lib/rpc.js';
+import { residentIdParams } from './jobfill.mjs';
 import { isParallelLimit, parallelLimitOrDefault } from '../extension/parallel-limit.js';
 
 const LOOPBACK = '127.0.0.1';
 const EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
 const INSTANCE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BROWSER_METHODS = new Set([
-  'tabs', 'snapshot', 'fill', 'type', 'select', 'click', 'query', 'read_text', 'scroll', 'wait',
+  'tabs', 'snapshot', 'fill', 'jobfillResidentId', 'type', 'select', 'click', 'query', 'read_text', 'scroll', 'wait',
   'key', 'eval', 'screenshot', 'network', 'fetch', 'upload', 'navigate', 'download', 'ask', 'status', 'reload'
 ]);
 const secret = () => randomBytes(32).toString('base64url');
@@ -338,6 +339,11 @@ export async function startRelay({
     if (!session) throw fail(409, 'STALE_SESSION', 'Connect on this socket first');
     if (!BROWSER_METHODS.has(data.method)) throw fail(400, 'METHOD_DENIED', 'Unsupported browser method');
     if (!record(data.params)) throw fail(400, 'INVALID_PARAMS', 'Parameters must be an object');
+    if (data.method === 'jobfillResidentId') {
+      try { data.params = await residentIdParams(data.params, data.tabId); }
+      catch { throw fail(400, 'ID_PROFILE_BLOCKED', '请核对网申授权和本机统一资料。'); }
+      if (sockets.get(req.socket) !== session || req.socket.destroyed) throw fail(409, 'STALE_SESSION', 'Session changed');
+    }
     // 独立的 Jobfill 和命令行客户端在实际调用浏览器时也算已接入。
     session.controller = true;
     if (!online()) throw fail(503, 'EXTENSION_OFFLINE', 'Paired extension is offline');

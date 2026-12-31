@@ -7,7 +7,7 @@ function tool(name,description,properties,required=[]) {
 }
 const page=(name,desc,props={},required=[])=>tool(name,desc,{tabId,...props},required);
 export const definitions=[
-  page('tabs','列出可用页面，后台打开、选择或关闭目标页。后台运行默认开启，focusSuppressed=true 表示未切换前台。需要前台时请提示用户点击 PBS 中的网页标题，勿重试抢占焦点。',{action:{enum:['list','new','select','close']},expectedUrl:s,focus:b,label:s,requireUnowned:b,url:s},['action']),
+  page('tabs','列出可用页面，后台打开、选择或关闭目标页。交给其他会话前用 releaseTab 释放自己持有的单页，必填 tabId 和 expectedUrl，保留页面和授权。后台运行默认开启，focusSuppressed=true 表示未切换前台。需要前台时请提示用户点击 PBS 中的网页标题，勿重试抢占焦点。',{action:{enum:['list','new','select','close','releaseTab']},expectedUrl:s,focus:b,label:s,requireUnowned:b,url:s},['action']),
   page('snapshot','观察当前文档并取得控件引用。status=paused 时说明进度、原因和继续方式并结束本轮。用户说继续后先核对原 tabId 的新快照，勿重放。login.state=account_visible 时核对目标页面，避免重复登录。遵循用户指定方式，否则可按 login.action=switch_method 的 ref 切换一次登录面板并重新观察。账号确认、扫码和授权留给用户。'),
   page('fill','填写字段并读回页面的实际值。',{snapshotId:s,fields:{type:'array',minItems:1,maxItems:32,items:obj},submit:b,submitRef:s},['fields']),
   page('type','在目标控件输入文本。',{...locator,text:s,clear:b,real:b,submit:b,expect:obj},['text']),
@@ -31,13 +31,15 @@ export const definitions=[
   tool('learnings','读取或追加所选站点的工作笔记。',{domain:s,save:s}),
   tool('reload','重新加载本机已配对的扩展。',{}),
 ];
-const draft=tool('jobfill_draft','执行用户指定的本地 Jobfill 请求并返回逐字段报告。',{requestFile:s},['requestFile']);
+const draft=tool('jobfill_draft','执行用户指定的本地 Jobfill 请求并返回逐字段报告。仅经用户明确授权，可为本次网申单独使用 fillConfirmedResidentId，勿在请求中传入号码。',{requestFile:s},['requestFile']);
 export const listTools=()=>jobfillRoot() ? [...definitions,draft] : definitions;
 
 export function validateCall(name,args) {
   const spec=listTools().find(t=>t.name===name);
   if(!spec) throw new Error('未知或未安装的工具');
   if(!args || typeof args!=='object' || Array.isArray(args))throw new Error('参数必须为对象');
+  if(name==='tabs' && args.action==='releaseTab' && (!args.tabId || !args.expectedUrl))
+    throw new Error('释放单页必须提供 tabId 和 expectedUrl');
   const {properties,required}=spec.inputSchema;
   for(const key of Object.keys(args)){
     if(!Object.hasOwn(properties,key))throw new Error('未知参数 '+key);

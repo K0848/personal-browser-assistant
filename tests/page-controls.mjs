@@ -89,5 +89,81 @@ try {
     assert.equal(field.value,expected);
     assert.equal(field.currentValue,expected);
   }
-  console.log("PASS Markdown, visible HTML/extract, protected controls, checkbox, stale refs, synthetic keys and expectations");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", [
+      '<div class="editor-kit-editor-container"><div id="intro" class="zone-container editor-kit-container" contenteditable="true"><p><span>旧简介</span></p></div></div>',
+      '<div class="editor-kit-editor-container"><div id="secret" class="zone-container editor-kit-container" contenteditable="true" aria-label="验证码"><span>PRIVATE</span></div></div>',
+      '<div id="unknown" contenteditable="true"><span>不支持</span></div>',
+      ...["请选择自主声明","发布","请选择支付方式","内容由AI生成"].map((s,i) =>
+        '<div id="pick'+i+'" class="selectBox-test"><div class="selectText-test">'+s+'</div><span class="chevron-test"></span></div>')
+    ].join(""));
+    document.querySelector("#pick0").onclick = () => { document.querySelector("#pick0").dataset.open = "yes"; };
+    document.querySelector("#intro").oninput = e => { e.currentTarget.dataset.trusted = String(e.isTrusted); };
+  });
+  const draft = (await run("snapshot")).result;
+  const editor = draft.fields.find(item=>item.selector==="#intro");
+  assert.equal(editor?.currentValue,"旧简介");
+  assert.equal(editor.directFillSupported,false);
+  assert.ok(!draft.fields.some(item=>["#secret","#unknown"].includes(item.selector)));
+  const chooser = draft.elements.find(item=>item.selector==="#pick0");
+  assert.equal(chooser?.name,"请选择自主声明");
+  assert.ok(draft.elements.some(item=>item.selector==="#pick3"));
+  assert.ok((await run("click",{ref:chooser.ref,snapshotId:draft.snapshotId})).result.dispatched);
+  assert.equal(await page.locator("#pick0").getAttribute("data-open"),"yes");
+  for (const selector of ["#pick1","#pick2","#pick0 .selectText-test"])
+    assert.equal((await run("click",{selector})).error.code,"ACTION_BLOCKED");
+  assert.ok((await run("fill",{fields:[{selector:"#intro",value:"误写"}]})).error);
+  assert.ok((await run("type",{selector:"#intro",text:"误写"})).error);
+  assert.equal(await page.locator("#intro span").innerText(),"旧简介");
+  const prepareIntro = selector => page.evaluate(selector=>window.testOperation("type",location.href,
+    {selector,text:"新简介",real:true,clear:true},"test-session",null,0,"prepareTrusted"),selector);
+  assert.ok((await prepareIntro("#secret")).error);
+  assert.ok((await prepareIntro("#intro")).result.ready);
+  await page.keyboard.insertText("新简介");
+  const finishIntro = await page.evaluate(()=>window.__pbsFinishTrusted());
+  assert.equal(finishIntro.result.fields[0].value,"新简介");
+  assert.equal(await page.locator("#intro").getAttribute("data-trusted"),"true");
+  await page.goto("https://fixture.test/jobs#/apply");
+  await page.addScriptTag({content:"window.testOperation = (" + operateOnPage.toString() + ");"});
+  await page.evaluate(() => {
+    document.body.innerHTML = '<main><h1>合成测试岗位</h1><p>职位申请</p><p>个人信息</p>' +
+      '<div class="apply-field-test"><label><span class="sd-display-value">身份证</span></label>' +
+      '<label><input id="target" placeholder="证件号码"></label></div>' +
+      '<input id="other" placeholder="身份证号码"><button type="submit">提交申请</button></main>';
+    window.writes = 0;
+    document.addEventListener('input', () => window.writes++);
+  });
+  const id = {selector:"#target",userConfirmed:true,number:"99000020000101001X",jobTitle:"合成测试岗位",
+    expectedUrl:page.url(),snapshotId:"test-snapshot"};
+  const special = (changes={}) => run("jobfillResidentId",{...id,...changes});
+  assert.ok((await special()).error);
+  await run("snapshot");
+  for (const change of [{userConfirmed:false},{jobTitle:"测试岗位"},{selector:"input"},{expectedUrl:page.url()+"2"},
+      {number:"123456"},{snapshotId:"stale"}]) assert.ok((await special(change)).error);
+  const input = page.locator("#target");
+  const attr = (k,v) => input.evaluate((el,[k,v])=>v===null?el.removeAttribute(k):el.setAttribute(k,v),[k,v]);
+  for (const [key,value] of [["type","password"],["autocomplete","one-time-code"],["autocomplete","cc-number"],
+    ["name","password"],["aria-label","银行卡号"],["title","验证码"],["name","passport"],["readonly",""],["hidden",""]]) {
+    await attr(key,value);
+    assert.ok((await special()).error,value);
+    await attr(key,null);
+  }
+  await page.locator("main span").evaluate(el=>el.textContent="护照");
+  assert.ok((await special()).error);
+  await page.locator("main span").evaluate(el=>el.textContent="身份证");
+  await input.evaluate(el=>el.value="existing");
+  assert.ok((await special()).error);
+  assert.equal(await input.inputValue(),"existing");
+  await input.evaluate(el=>el.value="");
+  assert.equal(await page.evaluate(()=>window.writes),0);
+  assert.ok((await run("fill",{fields:[{selector:id.selector,value:id.number,userConfirmed:true}]})).error);
+  assert.deepEqual((await special()).result,{matched:true,changed:true});
+  assert.deepEqual((await special()).result,{matched:true,changed:false});
+  assert.equal(await page.evaluate(()=>window.writes),1);
+  assert.equal(await input.inputValue(),id.number);
+  assert.equal(JSON.stringify(await run("snapshot")).includes(id.number),false);
+  assert.deepEqual((await run("query",{selector:id.selector,readback:true})).result.value,{jobfillFieldGuard:"blocked"});
+  await page.locator("#other").evaluate(el=>el.oninput=()=>el.replaceWith(el.cloneNode()));
+  assert.equal((await special({selector:"#other"})).error.code,"READBACK_FAILED");
+  console.log("PASS protected controls, ordinary form actions, scoped job application ID and redacted readback");
 } finally { await browser.close(); }

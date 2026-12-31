@@ -19,6 +19,7 @@ module.exports = function createTransport({ client: sharedClient, expectedUrl } 
     return client;
   }
   async function request(method, args = {}) {
+    if (method === 'jobfillResidentId') throw new Error('普通网申批次不能调用身份证专用操作。');
     try {
       connecting ??= open();
       const bridge = await connecting;

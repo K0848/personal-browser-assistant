@@ -73,3 +73,19 @@ test('MCP validates form requests and preserves the selected tab and returned va
   assert.equal(calls[1][1].expectedUrl,'https://example.org');
   assert.deepEqual(calls[2],['fill', { fields }, { tabId: 4 }]);
 });
+test('releaseTab requires an explicit target and clears the implicit MCP selection',async()=>{
+  const calls=[];
+  const handle=createHandler({ws:{readyState:1},call:async(method,p)=>{
+    calls.push([method,p.action,p.tabId]);
+    return p.action==='select'?{tabId:p.tabId,ownershipVerified:true}:{tabId:p.tabId,released:true};
+  }});
+  await handle({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}});
+  const call=(name,args)=>handle({jsonrpc:'2.0',id:2,method:'tools/call',params:{name,arguments:args}});
+  const target={tabId:42,expectedUrl:'https://example.org/form'};
+  await call('tabs',{action:'select',...target});
+  for(const partial of [{tabId:42},{expectedUrl:target.expectedUrl}])
+    assert.equal((await call('tabs',{action:'releaseTab',...partial})).error.code,-32602);
+  assert.equal((await call('tabs',{action:'releaseTab',...target})).result.structuredContent.released,true);
+  assert.equal((await call('type',{selector:'#text',text:'draft'})).result.isError,true);
+  assert.deepEqual(calls,[['tabs','select',42],['tabs','releaseTab',42]]);
+});
